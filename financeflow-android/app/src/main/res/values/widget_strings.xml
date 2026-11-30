@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small_label">Balance</string>
+    <string name="widget_small_desc">Your total balance at a glance</string>
+    <string name="widget_left_label">Left to spend</string>
+    <string name="widget_left_desc">What is left this month and your daily allowance</string>
+    <string name="widget_stats_label">Balance, in and out</string>
+    <string name="widget_stats_desc">Balance with income and spending this period</string>
+    <string name="widget_budgets_label">Budgets</string>
+    <string name="widget_budgets_desc">Overall budget use and your top categories</string>
+    <string name="widget_recent_label">Recent transactions</string>
+    <string name="widget_recent_desc">Your latest entries</string>
+    <string name="widget_accounts_label">Accounts</string>
+    <string name="widget_accounts_desc">Balances of your accounts</string>
+    <string name="widget_quickadd_label">Quick add</string>
+    <string name="widget_quickadd_desc">One-tap add expense or income, jump to Budgets or Stats</string>
+    <string name="widget_summary_label">Summary</string>
+</resources>

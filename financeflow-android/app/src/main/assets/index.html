@@ -2218,7 +2218,15 @@ function syncWidgetDataRaw(){
     const pf=getPeriodTx();
     const pInc=pf.filter(t=>t.type==="income").reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
     const pExp=pf.filter(t=>t.type==="expense").reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
-    window.Android.syncWidgetData(JSON.stringify(pinHash||biometricEnabled?{balance:"Locked",budget:"Open FinanceFlow to view",income:"",expense:""}:{balance:fmt(tb),budget:budgetText,income:"In "+fmtK(pInc),expense:"Out "+fmtK(pExp)}));
+    if(pinHash||biometricEnabled){window.Android.syncWidgetData(JSON.stringify({balance:"Locked",budget:"Open FinanceFlow to view",income:"",expense:"",locked:true}));return;}
+    const out={balance:fmt(tb),budget:budgetText,income:"In "+fmtK(pInc),expense:"Out "+fmtK(pExp),inV:fmtK(pInc),outV:fmtK(pExp),period:getLabelFor(pMode,pDate),budgetPct:totalLimit>0?Math.min(999,Math.round(totalSpent/totalLimit*100)):-1,budgetLine:totalLimit>0?fmtK(totalSpent)+" of "+fmtK(totalLimit):"",updated:Date.now()};
+    try{const pc=typeof ffxPacing==="function"?ffxPacing():null,rw=typeof ffxRunway==="function"?ffxRunway():null;
+      if(pc){out.left=fmt(Math.abs(pc.left));out.leftOver=pc.left<0;out.leftLabel=pc.left>=0?"Left to spend this month":"Over this month's plan";out.leftPct=Math.max(0,Math.min(100,Math.round(pc.spent/pc.limit*100)));out.leftLine=(pc.left>0?fmtK(pc.perDay)+"/day for "+pc.daysLeft+" day"+(pc.daysLeft===1?"":"s"):"Over by "+fmtK(-pc.left));out.ahead=!!pc.ahead;}
+      if(rw&&rw.days!==null)out.runway="Runway "+(rw.days>999?"999+":rw.days)+" days";}catch(e){}
+    out.budgets=activeBudgets.map(x=>{const sp=budgetSpent(x.b,x.bp,now);return{n:x.b.cat,pct:x.effLimit>0?Math.round(sp/x.effLimit*100):0,t:fmtK(sp)+" / "+fmtK(x.effLimit)};}).sort((a,b)=>b.pct-a.pct).slice(0,4);
+    out.accounts=accounts.slice(0,4).map(a=>{const eq=acctPrimaryEquiv(a);return{n:a.name,b:eq===null?"—":(eq<0?"-":"")+fmtK(Math.abs(eq))};});
+    out.recent=txns.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id))).slice(0,6).map(t=>({n:t.description||t.category||"Entry",c:t.category||"",d:String(t.date||"").slice(5),a:(t.type==="income"?"+":"-")+fmtK(primaryAmount(t)),i:t.type==="income"}));
+    window.Android.syncWidgetData(JSON.stringify(out));
   }catch(e){}
 }
 // Called by MainActivity.dispatchPendingShortcut() when the app is opened via the Quick
@@ -2230,10 +2238,12 @@ window.handleShortcutAction=function(action){
     goTo("budgets");
     return;
   }
-  if(action==="addtx"){
+  if(action==="addtx"||action==="addincome"){
     if(settingsOpen)closeSettings();
-    render();showModal("addtx");
+    render();showModal("addtx");if(action==="addincome"&&typeof setTT==="function")try{setTT("income");}catch(e){}
+    return;
   }
+  if(["home","stats","history","projects"].includes(action)){if(settingsOpen)closeSettings();goTo(action);}
 };
 function getPendingBankAlerts(){
   if(!window.Android||!window.Android.getPendingBankAlerts)return[];

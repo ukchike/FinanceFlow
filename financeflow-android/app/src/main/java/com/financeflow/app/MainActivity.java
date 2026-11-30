@@ -735,10 +735,12 @@ public class MainActivity extends AppCompatActivity {
                     .putString(BalanceWidgetProvider.KEY_BUDGET, o.optString("budget", ""))
                     .putString(BalanceWidgetProvider.KEY_INCOME, o.optString("income", "In —"))
                     .putString(BalanceWidgetProvider.KEY_EXPENSE, o.optString("expense", "Out —"))
+                    .putString(WidgetBase.JSON_KEY, json)
                     .apply();
             } catch (Exception ignored) {
             }
             BalanceWidgetProvider.updateAll(MainActivity.this);
+            try { WidgetBase.refreshAll(MainActivity.this); } catch (Exception ignored) { }
         }
 
         /** Fires a reminder immediately so the user can confirm notifications actually arrive. */
