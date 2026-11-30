@@ -4,12 +4,12 @@
 // main script's globals (txns, accounts, save, render, ...) without load-order problems.
 'use strict';
 
-let ffx={debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};
+let ffx={debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};
 let ffxView=null,ffxStack=[],ffxDetail=null,ffxState={};
 const FFX_DAY=864e5;
 
 // ── persistence ──
-function ffxFresh(){return{debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};}
+function ffxFresh(){return{debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};}
 function ffxNormalize(d){
   const f=ffxFresh();if(!d||typeof d!=="object")return f;
   for(const k of ["debts","ajo","reversalLog","dismissedSubs","templates","streakRepairs","sharedDeletes","savedFilters","milestones","projectIncome"])if(Array.isArray(d[k]))f[k]=d[k];
@@ -17,12 +17,16 @@ function ffxNormalize(d){
   if(typeof d.deviceId==="string")f.deviceId=d.deviceId.slice(0,40);
   for(const k of ["lastFamilySent"])if(typeof d[k]==="string")f[k]=d[k];
   if(d.lastFamilyReceived&&typeof d.lastFamilyReceived==="object")f.lastFamilyReceived={from:String(d.lastFamilyReceived.from||""),at:String(d.lastFamilyReceived.at||"")};
+  if(Array.isArray(d.spaces))f.spaces=d.spaces.filter(s=>s&&typeof s.id==="string"&&typeof s.token==="string"&&s.token&&typeof s.key==="string"&&typeof s.url==="string"&&["project","budget"].includes(s.kind));
+  if(d.foreign&&typeof d.foreign==="object")for(const s of f.spaces)if(d.foreign[s.id]&&typeof d.foreign[s.id]==="object")f.foreign[s.id]=d.foreign[s.id];
   const ms=Math.floor(Number(d.monthStart));if(ms>=1&&ms<=28)f.monthStart=ms;
   if(d.custom&&FinanceCore.date(d.custom.from)&&FinanceCore.date(d.custom.to)&&d.custom.from<=d.custom.to)f.custom={from:d.custom.from,to:d.custom.to};
   if(d.prefs&&typeof d.prefs==="object")f.prefs=Object.assign({},d.prefs);
   return f;
 }
 function ffxLoad(){try{ffx=ffxNormalize(JSON.parse(appStorage.getItem("ffd_tools")||"null"));}catch(e){ffx=ffxFresh();}}
+// Backups never carry sync tokens, keys or other people's entries.
+function ffxBackupView(){const c=Object.assign({},ffx);delete c.spaces;delete c.foreign;return c;}
 function ffxSave(){appStorage.setItem("ffd_tools",JSON.stringify(ffx));}
 function ffxValidateBackup(t){
   if(t===undefined)return;
@@ -621,6 +625,7 @@ function ffxChallengesHTML(){
 
 // ── tools hub, panel & navigation ──
 const FFX_TOOLS=[
+  {id:"share",icon:"🤝",label:"Shared spaces",sub:"Share projects & budgets with family"},
   {id:"forecast",icon:"📈",label:"Forecast",sub:"Balance 30–90 days ahead"},
   {id:"review",icon:"📥",label:"Review",sub:"Check new entries"},
   {id:"reversals",icon:"⏳",label:"Reversals",sub:"Failed debits"},
@@ -632,7 +637,7 @@ const FFX_TOOLS=[
   {id:"recap",icon:"🎉",label:"Recap",sub:"Month & year"},
   {id:"challenges",icon:"🔥",label:"Challenges",sub:"Save daily/weekly"},
   {id:"rules",icon:"✨",label:"Auto-rules",sub:"Categorize for me"}];
-const FFX_RENDER={review:()=>ffxReviewHTML(),forecast:ffxForecastHTML,reversals:ffxReversalsHTML,ajo:ffxAjoHTML,debts:ffxDebtsHTML,subs:ffxSubsHTML,fees:ffxFeesHTML,realvalue:ffxRealValueHTML,recap:ffxRecapHTML,challenges:ffxChallengesHTML,rules:ffxRulesHTML,hub:ffxHubHTML};
+const FFX_RENDER={review:()=>ffxReviewHTML(),forecast:ffxForecastHTML,reversals:ffxReversalsHTML,ajo:ffxAjoHTML,debts:ffxDebtsHTML,subs:ffxSubsHTML,fees:ffxFeesHTML,realvalue:ffxRealValueHTML,recap:ffxRecapHTML,share:()=>ffsShareHTML(),challenges:ffxChallengesHTML,rules:ffxRulesHTML,hub:ffxHubHTML};
 function ffxHubHTML(){return`<div class="ffx-grid">${FFX_TOOLS.map(t=>`<button class="ffx-tile" onclick="openTool('${t.id}')"><span class="ffx-tile-ic">${t.icon}</span><span class="fz12 fw7">${t.label}</span><span class="fz10 muted">${t.sub}</span></button>`).join("")}</div>`;}
 function openTool(id){if(typeof notifOpen!=="undefined"&&notifOpen)closeNotifCenter();if(ffxView&&ffxView!==id)ffxStack.push(ffxView);ffxView=id;ffxDetail=null;ffxRender();const b=document.querySelector("#toolsPanel .settings-body");if(b)b.scrollTop=0;}
 function closeTools(){ffxView=null;ffxStack=[];ffxDetail=null;ffxState.ajoForm=ffxState.debtForm=ffxState.splitForm=false;const p=$("toolsPanel");if(p)p.innerHTML="";}
@@ -689,10 +694,10 @@ function ffxToolsHTML(){
 
 // ── extra badge/actions on the transaction edit sheet ──
 function ffxEditExtras(t){
-  if(!t||t.type!=="expense"||t.splitGroupId)return"";
-  return t.reversalPending
+  if(!t||t.type!=="expense"||t.splitGroupId)return ffsEditExtra(t);
+  return ffsEditExtra(t)+(t.reversalPending
     ?`<div class="msg msg-err fz11 mb10 flex-b"><span>⏳ Failed debit — awaiting reversal since ${fmtD(t.reversalPending.since)}</span><button class="btn btn-sm btn-g" onclick="showModal('close');openTool('reversals')">Open</button></div>`
-    :`<button type="button" class="btn btn-g btn-sm mb10" onclick="markFailedDebit('${escJs(t.id)}')">⏳ Failed debit — track reversal</button>`;
+    :`<button type="button" class="btn btn-g btn-sm mb10" onclick="markFailedDebit('${escJs(t.id)}')">⏳ Failed debit — track reversal</button>`);
 }
 
 // ── notifications from the tools ──
@@ -1418,7 +1423,7 @@ function exportFilteredCSV(){const l=ffxHistSorted(getF());if(!l.length)return s
 
 // ── Projects ──
 function ffxProjStats(p){
-  const ex=txns.filter(t=>t.projectId===p.id&&t.type==="expense"),spent=ex.reduce((s,t)=>s+ffxPA(t),0);
+  const ex=txns.filter(t=>t.projectId===p.id&&t.type==="expense").concat(ffsProjectForeign(p.id).filter(t=>t.type==="expense")),spent=ex.reduce((s,t)=>s+ffxPA(t),0);
   const committed=commitments.filter(c=>c.projectId===p.id&&c.status==="open").reduce((s,c)=>s+Number(c.amount||0),0);
   const budget=Number(p.budget)||0,today=ffxToday(),start=FinanceCore.date(p.startDate)?p.startDate:null,end=FinanceCore.date(p.expectedEndDate)?p.expectedEndDate:null;
   const elapsed=start?Math.max(0,ffxDaysBetween(start,today)+1):0,total=start&&end?Math.max(1,ffxDaysBetween(start,end)+1):0,left=end?ffxDaysBetween(today,end):null,burn=elapsed>0?spent/elapsed:0;
@@ -1474,10 +1479,11 @@ function ffxVersionLabel(){try{if(window.Android&&window.Android.getAppVersion)r
 function ffxBackupAge(){const t=Number(appStorage.getItem("ffd_lastbackup"))||0;return t?Math.floor((Date.now()-t)/864e5):null;}
 const FFX_SET_GROUPS=[
   {title:"Your money",items:[["accounts","🏦","Accounts"],["budgets","🎯","Budgets"],["goals","🏆","Goals"],["recurring","🔁","Recurring"],["categories","🗂️","Categories"],["tags","🏷️","Tags"],["rules","📝","Auto-categorize rules"]]},
-  {title:"The app",items:[["tools","🧰","Money tools"],["appearance","🎨","Appearance"],["preferences","🎚️","Preferences"],["security","🔒","Security & privacy"],["notifications","🔔","Bank Alerts"]]},
+  {title:"The app",items:[["tools","🧰","Money tools"],["share","🤝","Shared spaces"],["appearance","🎨","Appearance"],["preferences","🎚️","Preferences"],["security","🔒","Security & privacy"],["notifications","🔔","Bank Alerts"]]},
   {title:"Your data",items:[["backup","☁️","Backup & Restore"],["import","📥","Import from another app"],["about","ℹ️","About"]]}];
 function ffxSetTileSub(id){
   if(id==="tools")return"Forecast, ajo, IOUs, scan, AI…";
+  if(id==="share")return ffsSpaces().length?ffsSpaces().length+" shared":"Projects & budgets with family";
   if(id==="preferences")return(ffxMonthStart()>1?"Month from "+ffxMonthStart()+ffxOrd(ffxMonthStart())+" · ":"")+(FFX_LANGS[uxPrefs.lang||"en"])+(uxPrefs.lite?" · Lite":"");
   if(id==="security"){const base=settingsItemSub("security");return privacyMode?base+" · amounts hidden":base;}
   if(id==="import")return"Money Manager, Wallet, Monefy, CSV";
@@ -1489,7 +1495,7 @@ function ffxSetTilesHTML(q){
   q=String(q||"").trim().toLowerCase();let out="";
   FFX_SET_GROUPS.forEach(g=>{
     const items=g.items.filter(([id,,label])=>!q||(label+" "+ffxSetTileSub(id)+" "+id).toLowerCase().includes(q));if(!items.length)return;
-    out+=`<div class="ffx-sgroup">${esc(g.title)}</div><div class="settings-grid">${items.map(([id,icon,label])=>`<button class="settings-card" onclick="${id==="tools"?"closeSettings();openTool('hub')":id==="import"?"ffxImportStart()":`setSTTab('${id}')`}"><div class="settings-card-icon">${icon}</div><div class="settings-card-label">${esc(label)}</div><div class="settings-card-sub ellip">${ffxSetTileSub(id)}</div></button>`).join("")}</div>`;
+    out+=`<div class="ffx-sgroup">${esc(g.title)}</div><div class="settings-grid">${items.map(([id,icon,label])=>`<button class="settings-card" onclick="${id==="tools"?"closeSettings();openTool('hub')":id==="share"?"closeSettings();openTool('share')":id==="import"?"ffxImportStart()":`setSTTab('${id}')`}"><div class="settings-card-icon">${icon}</div><div class="settings-card-label">${esc(label)}</div><div class="settings-card-sub ellip">${ffxSetTileSub(id)}</div></button>`).join("")}</div>`;
   });
   return out||`<div class="empty-state mt12"><div class="empty-ic">🔎</div><div class="fz13 fw7">No settings match “${esc(q)}”</div></div>`;
 }
@@ -1716,6 +1722,7 @@ function ffxEditBudget(id,newCat){
     <span class="edit-label">Resets</span><select class="inp mb8" id="ebPer">${Object.entries(PERIOD_LABELS).map(([k,v])=>`<option value="${k}" ${(b?b.period||"month":"month")===k?"selected":""}>${v}</option>`).join("")}</select>
     <label class="flex g6 fz12 mb12"><input type="checkbox" id="ebRoll" ${b&&b.rollover?"checked":""}> Carry unspent (or overspent) money into the next period</label>
     <button class="btn btn-p w100" style="justify-content:center;padding:13px" onclick="ffxSaveBudget()">Save</button>
+    ${b?`<div class="mt8">${ffsShareButton("budget",b.id)}</div>`:""}
     <div class="flex g6 mt8">${b?`<button class="btn btn-g" style="flex:1;justify-content:center" onclick="showModal('close');budgetManageOpen=true;expandedBudget='${escJs(b.id)}';render()">Subcategories & more</button><button class="btn btn-rd" onclick="showModal('close');deleteBudget('${escJs(b.id)}')">Delete</button>`:""}</div></div></div>`;
   setTimeout(()=>{const i=$("ebLim");if(i&&!i.disabled)i.focus();},250);
 }
@@ -1870,7 +1877,7 @@ function ffxProjectCreated(project){
   ffx.milestones=ffx.milestones||[];
   t.ms.forEach((title,i)=>{let due="";if(a&&b&&b>a){const span=ffxDaysBetween(project.startDate,project.expectedEndDate);due=ffxAddDays(project.startDate,Math.round(span*(i+1)/t.ms.length));}ffx.milestones.push({id:uid(),projectId:project.id,title,due,done:false});});
 }
-const ffxLinkedFunding=pid=>txns.filter(t=>t.projectId===pid&&t.type==="income").reduce((s,t)=>s+ffxPA(t),0);
+const ffxLinkedFunding=pid=>txns.filter(t=>t.projectId===pid&&t.type==="income").concat(ffsProjectForeign(pid).filter(t=>t.type==="income")).reduce((s,t)=>s+ffxPA(t),0);
 function ffxAddProjectFunding(id){
   const p=projects.find(x=>x.id===id);if(!p)return;
   showModal("addtx");window._ffxFund=id;if(typeof setTT==="function")setTT("income");

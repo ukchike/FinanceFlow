@@ -368,6 +368,15 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public boolean syncAvailable() { return SyncClient.AVAILABLE; }
+
+        @JavascriptInterface
+        public void syncCall(String url, String json, String callback) {
+            Thread t = new Thread(() -> jsCallback(callback, SyncClient.post(url, json)), "ff-sync");
+            t.start();
+        }
+
+        @JavascriptInterface
         public boolean lanAvailable() { return LanServer.AVAILABLE; }
 
         @JavascriptInterface
