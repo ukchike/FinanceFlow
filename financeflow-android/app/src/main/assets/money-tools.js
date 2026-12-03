@@ -701,8 +701,11 @@ function ffxEditExtras(t){
 }
 
 // ── notifications from the tools ──
+let ffxVer=0,ffxScanKey="";
 function ffxScanNotifications(){
   const today=ffxToday();
+  // Same data and same day → same notifications; skip the full scan.
+  const scanKey=ffxVer+"|"+today+"|"+txns.length;if(scanKey===ffxScanKey)return;ffxScanKey=scanKey;
   ffxPendingReversals().forEach(t=>{
     const w=ffxDaysBetween(t.reversalPending.since||t.date,today);
     [3,7,14,30].forEach(n=>{if(w>=n)pushNotif(`rev:${t.id}:d${n}`,"reversal",`Still waiting on a reversal: ${fmtK(t.amount)}`,`${t.description||t.category} on ${fmtD(t.date)} — ${w} days. ${n>=7?"Time to raise a complaint with your bank.":"Check your account."}`,"tool:reversals");});
