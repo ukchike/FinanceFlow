@@ -625,14 +625,14 @@ function ffxChallengesHTML(){
 
 // ── tools hub, panel & navigation ──
 const FFX_TOOLS=[
-  {id:"share",icon:"🤝",label:"Shared spaces",sub:"Share projects & budgets with family"},
-  {id:"forecast",icon:"📈",label:"Forecast",sub:"Balance 30–90 days ahead"},
-  {id:"review",icon:"📥",label:"Review",sub:"Check new entries"},
+  {id:"share",icon:"👥",label:"Shared spaces",sub:"Share projects & budgets with family"},
+  {id:"forecast",icon:"🔮",label:"Forecast",sub:"Balance 30–90 days ahead"},
+  {id:"review",icon:"✅",label:"Review",sub:"Check new entries"},
   {id:"reversals",icon:"⏳",label:"Reversals",sub:"Failed debits"},
   {id:"ajo",icon:"🤝",label:"Ajo",sub:"Esusu circles"},
   {id:"debts",icon:"💸",label:"IOUs",sub:"Lent & borrowed"},
-  {id:"subs",icon:"🔁",label:"Subscriptions",sub:"Repeat bills found"},
-  {id:"fees",icon:"🏦",label:"Fees",sub:"Charges leaked"},
+  {id:"subs",icon:"📆",label:"Subscriptions",sub:"Repeat bills found"},
+  {id:"fees",icon:"🧾",label:"Fees",sub:"Charges leaked"},
   {id:"realvalue",icon:"💵",label:"Real value",sub:"In dollars"},
   {id:"recap",icon:"🎉",label:"Recap",sub:"Month & year"},
   {id:"challenges",icon:"🔥",label:"Challenges",sub:"Save daily/weekly"},
@@ -679,13 +679,19 @@ function ffxPulseHTML(){
   window._ffxPulseData={chips,rev};
   return`<div class="card ffx-pulse">${head}</div>`;
 }
-function ffxToolsHTML(){
-  if(!window._ffxPulseData)ffxPulseHTML();
-  const {chips,rev}=window._ffxPulseData,ring=ffxTopCategories(8);
+function ffxQuickHTML(){
+  const ring=ffxTopCategories(8);
   return`<div class="card ffx-pulse">
     <div class="ffx-eyebrow">${T("Log in one tap")}</div>
-    <div class="ffx-ring">${ring.map(([c,s])=>`<button onclick="ffxQuickCat('${escJs(c)}','${escJs(s)}')" aria-label="Add ${esc(s||c)} expense"><span style="background:${clr(c)}22;color:${clr(c)};border-color:${clr(c)}55">${catIcon(c)}</span><em>${esc(s||c)}</em></button>`).join("")}</div>
+    <div class="ffx-ring">${ring.map(([c,s])=>`<button onclick="ffxQuickCat('${escJs(c)}','${escJs(s)}')" aria-label="Add ${esc(s||c)} expense"><span style="background:${clr(c)}22;color:${clr(c)};border-color:${clr(c)}55">${iconFor(c,s)}</span><em>${esc(s||c)}</em></button>`).join("")}</div>
     <div class="ffx-qe"><span>⚡</span><input id="ffxQuickInput" placeholder="${esc(T("Or type: “5k fuel cash”, “+250k salary gtbank”"))}" enterkeyhint="done" onkeydown="ffxQuickKey(event)"><button class="ffx-qe-cam" onclick="startReceiptScan()" aria-label="Scan a receipt">📷</button><button onclick="openQuickEntry($('ffxQuickInput').value)" aria-label="Quick add">Add</button></div>
+  </div>`;
+}
+function ffxToolsHTML(){
+  if(!window._ffxPulseData)ffxPulseHTML();
+  const {chips,rev}=window._ffxPulseData;
+  return`<div class="card ffx-pulse">
+    <div class="flex-b mb8"><div class="ffx-eyebrow" style="margin:0">🧰 ${T("Money tools")}</div><button class="ffx-link" onclick="openTool('hub')">${T("See all ›")}</button></div>
     ${chips.length?`<div class="ffx-pchips">${chips.join("")}</div>`:""}
     <div class="ffx-mini-grid">${FFX_TOOLS.slice(0,8).map(t=>`<button onclick="openTool('${t.id}')"><span>${t.icon}</span>${t.label}${t.id==="review"&&rev?`<i class="ffx-dot">${rev}</i>`:""}</button>`).join("")}</div>
     <button class="btn btn-g btn-sm w100 mt8" style="justify-content:center" onclick="openTool('hub')">${T("All money tools ›")}</button>
@@ -1481,8 +1487,8 @@ function ffxProjectInsightsHTML(p){
 function ffxVersionLabel(){try{if(window.Android&&window.Android.getAppVersion)return"Version "+window.Android.getAppVersion();}catch(e){}return"Version (preview)";}
 function ffxBackupAge(){const t=Number(appStorage.getItem("ffd_lastbackup"))||0;return t?Math.floor((Date.now()-t)/864e5):null;}
 const FFX_SET_GROUPS=[
-  {title:"Your money",items:[["accounts","🏦","Accounts"],["budgets","🎯","Budgets"],["goals","🏆","Goals"],["recurring","🔁","Recurring"],["categories","🗂️","Categories"],["tags","🏷️","Tags"],["rules","📝","Auto-categorize rules"]]},
-  {title:"The app",items:[["tools","🧰","Money tools"],["share","🤝","Shared spaces"],["appearance","🎨","Appearance"],["preferences","🎚️","Preferences"],["security","🔒","Security & privacy"],["notifications","🔔","Bank Alerts"]]},
+  {title:"Your money",items:[["accounts","🏦","Accounts"],["budgets","🎯","Budgets"],["goals","🏆","Goals"],["recurring","🔁","Recurring"],["categories","🗂️","Categories"],["tags","🏷️","Tags"],["rules","✨","Auto-categorize rules"]]},
+  {title:"The app",items:[["tools","🧰","Money tools"],["share","👥","Shared spaces"],["appearance","🎨","Appearance"],["preferences","🎚️","Preferences"],["security","🔒","Security & privacy"],["notifications","📩","Bank Alerts"]]},
   {title:"Your data",items:[["backup","☁️","Backup & Restore"],["import","📥","Import from another app"],["about","ℹ️","About"]]}];
 function ffxSetTileSub(id){
   if(id==="tools")return"Forecast, ajo, IOUs, scan, AI…";

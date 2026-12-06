@@ -569,6 +569,16 @@ button,.btn,.tab-btn,.tx-row,.card[onclick],[onclick]{touch-action:manipulation}
 .date-hdr{content-visibility:auto;contain-intrinsic-size:auto 34px}
 .btn:active,.tab-btn:active,.settings-card:active,.ffx-tile:active{transform:scale(.97);transition:transform .06s}
 input,select,textarea{font-size:max(16px,1em)}
+.bank-note{margin-top:6px;padding:8px 10px;border-radius:10px;border:1px dashed var(--border);background:var(--bg)}
+.bank-note-text{word-break:break-word;margin-top:2px}
+/* compact header so the greeting keeps room next to eye / bank alerts / bell / period */
+.hdr{gap:6px;padding:9px 10px}
+.hdr>div:last-child{gap:4px!important}
+.hdr .bell-btn{width:30px;height:30px;font-size:14px;border-radius:10px}
+.hdr .hp-nav{width:20px}
+.hdr .hp-label{padding:0 1px;font-size:11.5px}
+.hdr .bell-badge{transform:scale(.85);transform-origin:top right}
+@media(max-width:380px){.hdr .tx-count{display:none}}
 </style>
 </head>
 <body>
@@ -596,6 +606,7 @@ input,select,textarea{font-size:max(16px,1em)}
   </div>
   <div style="display:flex;gap:6px;align-items:center">
     <button class="bell-btn" id="privBtn" onclick="togglePrivacy()" aria-label="Hide amounts" aria-pressed="false">&#128065;</button>
+    <button class="bell-btn" id="bankBtn" onclick="openBankAlerts()" aria-label="Bank alerts" title="Bank alerts" style="display:none">&#128233;<span class="bell-badge" id="bankBadge" style="display:none"></span></button>
     <button class="bell-btn" id="bellBtn" onclick="openNotifCenter()" aria-label="Notifications">&#128276;<span class="bell-badge" id="bellBadge" style="display:none"></span></button>
   </div>
   <div class="hdr-period" id="hdrPeriod" hidden></div>
@@ -641,8 +652,30 @@ function prepareSecureStorage(){
 const DEF_EC={"Food & Dining":["Groceries","Restaurants","Fast Food","Beverages","Snacks"],"Transportation":["Fuel","Public Transport","Ride-hailing","Parking","Maintenance"],"Housing":["Rent","Electricity","Water","Internet","Security","Repairs"],"Communication":["Airtime","Data","Subscriptions"],"Health":["Hospital","Pharmacy","Gym","Optical","Dental"],"Education":["Tuition","Books","Training","Exams","Stationery"],"Entertainment":["Movies","Events","Streaming","Hobbies","Sports"],"Shopping":["Clothing","Electronics","Personal Care","Accessories"],"Finance":["Bank Charges","Loan Repayment","Insurance","Taxes"],"Gifts & Donations":["Family","Friends","Charity","Religious"],"Savings":["Emergency Fund","Target Savings","Investment"],"Fees & Charges":["Transfer Fee","Stamp Duty","POS Charge","SMS Alert","Card Maintenance","Other Fees"],"Power & Generator":["Generator Fuel","Diesel","Electricity Token","Solar & Inverter"],"Family Support":["Parents","Siblings","Extended Family","Dependents"],"Ajo & Esusu":["Contribution"],"Other":["Miscellaneous"]};
 const DEF_IC={"Ajo & Esusu":["Payout"],"Salary":["Primary Job","Part-time"],"Business":["Sales","Services","Products"],"Freelance":["Consulting","Contract Work","Design","Writing"],"Investment":["Dividends","Interest","Returns"],"Gift":["Cash Gift","Prize"],"Other":["Miscellaneous"]};
 const CAT_COLORS={"Fees & Charges":"#dc2626","Power & Generator":"#f59e0b","Family Support":"#d946ef","Ajo & Esusu":"#0d9488","Food & Dining":"#ef4444","Transportation":"#f97316","Housing":"#eab308","Communication":"#ec4899","Health":"#10b981","Education":"#3b82f6","Entertainment":"#a855f7","Shopping":"#6366f1","Finance":"#64748b","Gifts & Donations":"#14b8a6","Savings":"#06b6d4","Other":"#9ca3af","Salary":"#22c55e","Business":"#16a34a","Freelance":"#84cc16","Investment":"#0ea5e9","Gift":"#f59e0b"};
-const CAT_ICONS={"Fees & Charges":"🧾","Power & Generator":"⚡","Family Support":"👨‍👩‍👧","Ajo & Esusu":"🤝","Food & Dining":"🍔","Transportation":"🚗","Housing":"🏠","Communication":"📱","Health":"🏥","Education":"🎓","Entertainment":"🎬","Shopping":"🛍️","Finance":"🏦","Gifts & Donations":"🎁","Savings":"💰","Other":"📦","Salary":"💼","Business":"🏢","Freelance":"💻","Investment":"📈","Gift":"🎁"};
-function catIcon(n){return CAT_ICONS[n]||(n?"🏷️":"");}
+const CAT_ICONS={"Fees & Charges":"🧾","Power & Generator":"⚡","Family Support":"👨‍👩‍👧","Ajo & Esusu":"🤝","Food & Dining":"🍔","Transportation":"🚗","Housing":"🏠","Communication":"📱","Health":"🏥","Education":"🎓","Entertainment":"🎬","Shopping":"🛍️","Finance":"🏦","Gifts & Donations":"🎁","Savings":"💰","Other":"📦","Salary":"💵","Business":"🏢","Freelance":"💻","Investment":"📈","Gift":"🎁"};
+// Icon for a category, with keyword matching so custom names ("Eating out", "Mama", "Groceries &
+// kitchen") get a fitting icon instead of a generic tag. iconFor(cat,sub) prefers the subcategory.
+const ICON_RULES=[
+  [/grocer|supermarket|market|kitchen|foodstuff|provision/i,"🛒"],[/restaurant|eating|eat out|dining|lunch|dinner|breakfast|canteen|buka/i,"🍽️"],
+  [/fast ?food|snack|shawarma|pizza|burger|suya/i,"🍔"],[/beverage|drink|coffee|\btea\b|juice/i,"☕"],
+  [/generator|diesel|solar|inverter/i,"🔋"],[/fuel|petrol|\bgas\b|filling/i,"⛽"],[/parking/i,"🅿️"],
+  [/uber|bolt|ride|taxi|transport|\bbus\b|okada|keke|fare|train|flight|travel/i,"🚕"],[/mainten|mechanic|repair/i,"🔧"],
+  [/\bwork\b|office|\bjob\b/i,"💼"],[/\brent\b|house|housing|apartment/i,"🏠"],[/electric|nepa|\bpower\b|token|\blight\b|prepaid meter/i,"💡"],[/\bwater\b/i,"💧"],
+  [/internet|wi-?fi|\bdata\b|broadband|router/i,"📶"],[/airtime|recharge|\bcalls?\b/i,"📞"],[/subscri|netflix|spotify|dstv|gotv|streaming|showmax/i,"📺"],
+  [/hospital|doctor|clinic|health|medic|dental|optical/i,"🏥"],[/pharm|drug|medicine/i,"💊"],[/gym|fitness|sport/i,"🏋️"],
+  [/tuition|school|educat|exam|training|course|lesson/i,"🎓"],[/book|stationery/i,"📚"],[/movie|cinema|event|concert|party|outing|hobb/i,"🎟️"],
+  [/cloth|fashion|shoe|wear|tailor/i,"👕"],[/electronic|gadget|laptop|computer/i,"💻"],[/personal care|salon|barber|hair|cosmetic|makeup/i,"💇"],
+  [/stamp duty|sms alert|pos charge|transfer fee|card maint|bank charge|\bfees?\b|\bcharges?\b/i,"🧾"],[/loan|debt|repay|credit card/i,"💳"],[/insur/i,"🛡️"],[/\btax/i,"🏛️"],
+  [/security|guard/i,"🛡️"],[/charity|donat|church|mosque|tithe|offering|religious|zakat/i,"🙏"],[/gift|birthday|present|prize/i,"🎁"],
+  [/mama|\bmum\b|\bmom\b|\bdad\b|papa|parent|family|sibling|brother|sister|wife|husband|child|\bkids?\b|baby|dependent|relative/i,"👨‍👩‍👧"],
+  [/friend/i,"🧑‍🤝‍🧑"],[/\bajo\b|esusu|contribution|payout|thrift|cooperative/i,"🤝"],[/saving|emergency|target/i,"💰"],
+  [/invest|stock|crypto|dividend|interest|\breturns?\b|shares/i,"📈"],[/salary|wage|payroll|primary job|part-time|allowance/i,"💵"],
+  [/business|sales|product|\bservices?\b|\bshop\b|customer/i,"🏢"],[/freelance|consult|contract|design|writing|\bgig/i,"💻"],[/phone|communication/i,"📱"],
+  [/\bpets?\b|\bdog\b/i,"🐾"],[/misc|\bother\b|general/i,"📦"]];
+function iconGuess(n){n=String(n||"");for(const[re,ic]of ICON_RULES)if(re.test(n))return ic;return"";}
+function catIcon(n){return CAT_ICONS[n]||(n?(iconGuess(n)||"🏷️"):"");}
+function accIcon(a){return{cash:"💵",mobile:"📲",savings:"💰",bank:"🏦"}[a&&a.type]||"🏦";}
+function iconFor(c,sub){return(sub&&iconGuess(sub))||catIcon(c);}
 const MO=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const CURRENCIES=[
   {code:"NGN",symbol:"₦",locale:"en-NG",label:"Nigerian Naira"},
@@ -707,14 +740,14 @@ let homeChartMode="week"; // Daily income/expense trend card: week or month view
 // chart) that could only be moved as a single block. Split into 3 independently orderable keys
 // so each can be placed anywhere on Home — or turned off Home entirely (see showBalanceHome
 // etc. below) and shown under Profile instead.
-const DEFAULT_HOME_LAYOUT=["balance","pulse","tools","accounts","stats","budget","recent","insights","goals","chart","trend","networthchart"];
+const DEFAULT_HOME_LAYOUT=["balance","pulse","quick","tools","accounts","stats","budget","recent","insights","goals","chart","trend","networthchart"];
 let homeLayout=DEFAULT_HOME_LAYOUT.slice(); // Home section order
 let showBalanceHome=true,showAccountsHome=true,showNetworthChartHome=false;
 // Every other Home card (stats/chart/trend/insights/budget/recent/goals) can be hidden too —
 // balance/accounts/networthchart get their own flags above because those specifically fall back
 // to showing under Profile when off; these just disappear from Home with no fallback location.
-let hiddenHomeSections=["trend","tools"];
-const HOME_SECTION_LABELS={balance:"Total Balance",pulse:"Left to Spend",tools:"Money Tools",accounts:"Accounts",networthchart:"Balance History",goals:"Goals",stats:"Quick Stats",chart:"Daily Trend",trend:"6-Month Trend",insights:"Insights",budget:"Budget",recent:"Recent Transactions"};
+let hiddenHomeSections=["trend"];
+const HOME_SECTION_LABELS={balance:"Total Balance",pulse:"Left to Spend",quick:"Log in One Tap",tools:"Money Tools",accounts:"Accounts",networthchart:"Balance History",goals:"Goals",stats:"Quick Stats",chart:"Daily Trend",trend:"6-Month Trend",insights:"Insights",budget:"Budget",recent:"Recent Transactions"};
 function isHomeSectionHidden(key){
   if(key==="balance")return!showBalanceHome;
   if(key==="accounts")return!showAccountsHome;
@@ -1092,13 +1125,12 @@ function load(){
   try{const cc=appStorage.getItem("ffd_currency");if(cc){const found=CURRENCIES.find(c=>c.code===cc);if(found)currency=found;}}catch(e){}
   try{const hc=appStorage.getItem("ffd_hidecats");if(hc)hiddenDefaultCats=JSON.parse(hc);}catch(e){}
   try{const ba=appStorage.getItem("ffd_bankalerts");if(ba)bankAlertsEnabled=JSON.parse(ba);}catch(e){}
-  try{const hl=appStorage.getItem("ffd_homelayout");if(hl){let arr=expandNetworthKey(JSON.parse(hl));const valid=["balance","pulse","tools","accounts","networthchart","goals","stats","chart","trend","insights","budget","recent"];if(Array.isArray(arr)&&arr.every(x=>valid.includes(x))&&arr.length>=6){if(!arr.includes("pulse"))arr.splice(arr.indexOf("balance")+1,0,"pulse");if(!arr.includes("tools"))arr.splice(arr.indexOf("pulse")+1,0,"tools");valid.forEach(k=>{if(!arr.includes(k))arr.unshift(k);});homeLayout=arr;}}}catch(e){}
+  try{const hl=appStorage.getItem("ffd_homelayout");if(hl){let arr=expandNetworthKey(JSON.parse(hl));const valid=["balance","pulse","quick","tools","accounts","networthchart","goals","stats","chart","trend","insights","budget","recent"];if(Array.isArray(arr)&&arr.every(x=>valid.includes(x))&&arr.length>=6){if(!arr.includes("pulse"))arr.splice(arr.indexOf("balance")+1,0,"pulse");if(!arr.includes("tools"))arr.splice(arr.indexOf("pulse")+1,0,"tools");if(!arr.includes("quick"))arr.splice(arr.indexOf("tools"),0,"quick");valid.forEach(k=>{if(!arr.includes(k))arr.unshift(k);});homeLayout=arr;}}}catch(e){}
   try{const co=appStorage.getItem("ffd_catorder");if(co)catOrder=JSON.parse(co);}catch(e){}
   try{const g=appStorage.getItem("ffd_goals");if(g)goals=JSON.parse(g);}catch(e){}
   try{const ut=appStorage.getItem("ffd_usertags");if(ut)userTags=JSON.parse(ut);}catch(e){}
   try{const hc=appStorage.getItem("ffd_homecards");if(hc){const p=JSON.parse(hc);showBalanceHome=p.balance!==false;showAccountsHome=p.accounts!==false;showNetworthChartHome=p.networthchart!==false;}}catch(e){}
   try{const hs=appStorage.getItem("ffd_hiddensections");if(hs)hiddenHomeSections=JSON.parse(hs);}catch(e){}
-  try{if(!appStorage.getItem("ffd_toolshidden1")){appStorage.setItem("ffd_toolshidden1","1");if(!hiddenHomeSections.includes("tools")){hiddenHomeSections.push("tools");appStorage.setItem("ffd_hiddensections",JSON.stringify(hiddenHomeSections));}}}catch(e){}
   try{pinHash=appStorage.getItem("ffd_pin")||"";}catch(e){}
   try{const rm=appStorage.getItem("ffd_reminders");if(rm)remindersEnabled=JSON.parse(rm);}catch(e){}
   try{const ob=appStorage.getItem("ffd_onboard");onboardComplete=ob!==null?JSON.parse(ob):!!profile.name;}catch(e){onboardComplete=!!profile.name;}
@@ -1162,7 +1194,7 @@ function toggleCat(n){exCats[n]=!exCats[n];render();}
 
 function getCatMap(mode,date,type){const range=getRangeFor(mode,date);const cat={},sub={};txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type===type).forEach(t=>{cat[t.category]=FinanceCore.round((cat[t.category]||0)+primaryAmount(t));if(t.subcategory){const k=t.category+"|||"+t.subcategory;sub[k]=FinanceCore.round((sub[k]||0)+primaryAmount(t));}});return{cat,sub};}
 function getSpent(mode,date,catName,subName){const range=getRangeFor(mode,date);return FinanceCore.round(txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type==="expense"&&t.category===catName&&(!subName||t.subcategory===subName)).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0)+ffsBudgetForeignSpent(catName,subName,range.startStr,range.endStr));}
-function getF(){const range=getRangeFor(pMode,pDate);return txns.filter(t=>{if(!ffxHist.allTime&&(t.date<range.startStr||t.date>range.endStr))return false;if(fType!=="all"&&t.type!==fType)return false;if(fCat!=="all"&&t.category!==fCat)return false;if(fAcc!=="all"){const touches=t.type==="transfer"?(t.fromAccountId===fAcc||t.toAccountId===fAcc):t.accountId===fAcc;if(!touches)return false;}if(search){const s=search.toLowerCase();const inTags=(t.tags||[]).some(tag=>tag.toLowerCase().includes(s));if(!inTags&&!(t.description||"").toLowerCase().includes(s)&&!(t.category||"").toLowerCase().includes(s)&&!(t.subcategory||"").toLowerCase().includes(s))return false;}return ffxHistMatch(t);});}
+function getF(){const range=getRangeFor(pMode,pDate);return txns.filter(t=>{if(!ffxHist.allTime&&(t.date<range.startStr||t.date>range.endStr))return false;if(fType!=="all"&&t.type!==fType)return false;if(fCat!=="all"&&t.category!==fCat)return false;if(fAcc!=="all"){const touches=t.type==="transfer"?(t.fromAccountId===fAcc||t.toAccountId===fAcc):t.accountId===fAcc;if(!touches)return false;}if(search){const s=search.toLowerCase();const inTags=(t.tags||[]).some(tag=>tag.toLowerCase().includes(s));if(!inTags&&!(t.description||"").toLowerCase().includes(s)&&!(t.bankNote||"").toLowerCase().includes(s)&&!(t.category||"").toLowerCase().includes(s)&&!(t.subcategory||"").toLowerCase().includes(s))return false;}return ffxHistMatch(t);});}
 // Tags/labels: orthogonal to category — e.g. "work travel", "tax deductible" — for grouping
 // transactions a single category can't express. Predefined in Settings > Tags (userTags) and
 // picked per-transaction as chips (window._txTags/_eTags — see tagPickerHTML), rather than
@@ -1279,10 +1311,11 @@ function chgBadge(a,b,isExp){if(a===0&&b===0)return`<span class="chg chg-nil">&m
 
 // ── NAV ──
 function renderNav(){
-  const items=[{id:"dashboard",icon:"&#128202;",l:"Home"},{id:"stats",icon:"&#128200;",l:"Stats"},{id:"transactions",icon:"&#128203;",l:"History"},{id:"budgets",icon:"&#127919;",l:"Budgets"},{id:"projects",icon:"&#128188;",l:"Projects"}];
+  const items=[{id:"dashboard",icon:"&#127968;",l:"Home"},{id:"stats",icon:"&#128200;",l:"Stats"},{id:"transactions",icon:"&#128203;",l:"History"},{id:"budgets",icon:"&#127919;",l:"Budgets"},{id:"projects",icon:"&#128193;",l:"Projects"}];
   $("bnav").innerHTML=items.map(n=>`<button aria-label="${n.id==='transactions'?'Transactions':n.l}" ${!settingsOpen&&V===n.id?'aria-current="page"':''} class="bnav-btn ${!settingsOpen&&V===n.id?"active":""}" onclick="goTo('${n.id}')"><span class="ni" aria-hidden="true">${n.icon}</span>${T(n.l)}</button>`).join("")+`<button aria-label="Settings" ${settingsOpen?'aria-current="page"':''} class="bnav-btn ${settingsOpen?"active":""}" onclick="openSettings('home')"><span class="ni" aria-hidden="true">&#9881;</span>${T("Settings")}</button>`;
   const av=$("avatarBtn");if(av)av.innerHTML=profile.name?profile.name.charAt(0).toUpperCase():"&#9881;";
   ffxHeaderUpdate();
+  try{updateBankBtn();}catch(e){}
 }
 function goTo(v){
   closePP();txRenderLimit=150;
@@ -1354,7 +1387,7 @@ function renderOnboarding(){
       <span class="edit-label">Account Name</span>
       <input class="inp mb12" id="obAccName" value="${esc(first.name)}" placeholder="e.g. Cash, GTBank, Opay">
       <span class="edit-label">Type</span>
-      <select class="inp mb16" id="obAccType"><option value="bank" ${first.type==="bank"?"selected":""}>&#127981; Bank Account</option><option value="cash" ${first.type==="cash"?"selected":""}>&#128181; Cash</option><option value="mobile" ${first.type==="mobile"?"selected":""}>&#128242; Mobile Money</option><option value="savings" ${first.type==="savings"?"selected":""}>&#127968; Savings</option></select>
+      <select class="inp mb16" id="obAccType"><option value="bank" ${first.type==="bank"?"selected":""}>&#127974; Bank Account</option><option value="cash" ${first.type==="cash"?"selected":""}>&#128181; Cash</option><option value="mobile" ${first.type==="mobile"?"selected":""}>&#128242; Mobile Money</option><option value="savings" ${first.type==="savings"?"selected":""}>&#128176; Savings</option></select>
       <button class="btn btn-p w100" style="justify-content:center;padding:13px" onclick="obSaveAccount()">Continue &#8250;</button>`);
   }
   return wrap(`<div class="tac" style="margin-bottom:24px"><div style="font-size:36px;margin-bottom:8px">&#127881;</div><div class="fz16 fw8 mb4">You're all set, ${esc((profile.name||"").split(" ")[0])}!</div><div class="fz12 muted">How would you like to start?</div></div>
@@ -1537,7 +1570,7 @@ function totalBalanceCardHTML(tb,netChange,foreignAccCount){
 }
 function accountDeckHTML(tb){
   if(!accounts.length)return"";
-  return`<div class="acc-deck">${accounts.map(a=>{const bal=getAccountBalance(a.id);const acCode=a.currency||currency.code;const eq=acctPrimaryEquiv(a);const pct=tb!==0&&eq!==null?Math.min(Math.abs(eq/tb*100),100):0;return`<div class="acc-deck-card" style="border-color:${a.color}44"><div class="flex g6 mb8"><div style="width:26px;height:26px;border-radius:7px;background:${a.color}22;display:flex;align-items:center;justify-content:center;color:${a.color};font-size:13px">${a.type==="cash"?"&#128181;":"&#127981;"}</div><span class="fz11 fw7 ellip" style="flex:1">${esc(a.name)}</span></div><div class="fz14 fw8 mb6">${fmtCur(bal,acCode)}</div><div class="bar-track" style="height:5px"><div class="bar-fill" style="width:${pct}%;background:${a.color}"></div></div></div>`;}).join("")}</div>`;
+  return`<div class="acc-deck">${accounts.map(a=>{const bal=getAccountBalance(a.id);const acCode=a.currency||currency.code;const eq=acctPrimaryEquiv(a);const pct=tb!==0&&eq!==null?Math.min(Math.abs(eq/tb*100),100):0;return`<div class="acc-deck-card" style="border-color:${a.color}44"><div class="flex g6 mb8"><div style="width:26px;height:26px;border-radius:7px;background:${a.color}22;display:flex;align-items:center;justify-content:center;color:${a.color};font-size:13px">${accIcon(a)}</div><span class="fz11 fw7 ellip" style="flex:1">${esc(a.name)}</span></div><div class="fz14 fw8 mb6">${fmtCur(bal,acCode)}</div><div class="bar-track" style="height:5px"><div class="bar-fill" style="width:${pct}%;background:${a.color}"></div></div></div>`;}).join("")}</div>`;
 }
 function networthChartCardHTML(){
   return`<div class="card" style="margin:0"><div class="fz11 fw7 mb6">Account Balance History — Last 6 Months</div>${netWorthTrendSVG()}</div>`;
@@ -1644,6 +1677,7 @@ function rDash(f,inc,exp){
   const sections={
     balance:totalBalanceCardHTML(tb,netChange,foreignAccCount),
     get pulse(){return ffxPulseHTML();},
+    get quick(){return ffxQuickHTML();},
     get tools(){return ffxToolsHTML();},
     accounts:accountDeckHTML(tb),
     get networthchart(){return networthChartCardHTML();},
@@ -1682,7 +1716,7 @@ function rDash(f,inc,exp){
     <input type="file" id="impFile" accept=".json" style="display:none" onchange="importData(this.files[0])">
   </div>`;
 }
-function restoreDefaultHome(){if(!confirm("Restore the recommended Home cards and order? Your accounts and transactions are unchanged."))return;homeLayout=DEFAULT_HOME_LAYOUT.slice();showBalanceHome=true;showAccountsHome=true;showNetworthChartHome=false;hiddenHomeSections=["trend","tools"];save();render();}
+function restoreDefaultHome(){if(!confirm("Restore the recommended Home cards and order? Your accounts and transactions are unchanged."))return;homeLayout=DEFAULT_HOME_LAYOUT.slice();showBalanceHome=true;showAccountsHome=true;showNetworthChartHome=false;hiddenHomeSections=["trend"];save();render();}
 function toggleHomeCustomize(){homeCustomize=!homeCustomize;render();}
 function moveHomeSection(key,dir){
   const i=homeLayout.indexOf(key);const j=i+dir;
@@ -1787,11 +1821,11 @@ function accountsSectionHTML(){
   const unconverted=foreign.filter(a=>!(a.fxRate>0));
   const tb=accounts.reduce((s,a)=>{const eq=acctPrimaryEquiv(a);return eq===null?s:s+eq;},0);
   return`<div class="flex-b mb4"><span class="fz13 fw7">Your Accounts</span>${accounts.length>1?`<button class="btn btn-g btn-sm" onclick="showModal('transfer')">&#8646; Transfer</button>`:""}</div><div class="fz10 muted mb12">Total balance (${esc(currency.code)}): <span class="fw7 accent fz14">${fmt(tb)}</span>${unconverted.length?` <span class="fz9 muted">· ${unconverted.length} account${unconverted.length>1?"s":""} not included (no rate set)</span>`:""}</div>
-  <div class="grid2 mb12">${accounts.map(a=>{const bal=getAccountBalance(a.id);const cnt=txnCountForAccount(a.id);const ic=a.type==="cash"?"&#128181;":"&#127981;";const acCode=a.currency||currency.code;const isForeign=acCode!==currency.code;const eq=acctPrimaryEquiv(a);return`<div class="acc-card"><div class="flex g8 mb8"><div style="width:34px;height:34px;border-radius:8px;background:${a.color}20;display:flex;align-items:center;justify-content:center;color:${a.color};font-size:16px">${ic}</div><div style="flex:1;min-width:0"><div class="fw7 fz12 ellip">${esc(a.name)}</div><div class="fz9 muted">${cnt} txns${isForeign?" · "+esc(acCode):""}</div></div><button class="account-delete" aria-label="Delete ${esc(a.name)} account" title="Delete account" onclick="deleteAccount('${escJs(a.id)}')" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">&#10005;</button></div><div class="fw8 fz16">${fmtCur(bal,acCode)}</div>${isForeign?`<div class="flex g6 mt8" style="align-items:center"><span class="fz9 muted" style="white-space:nowrap">1 ${esc(acCode)} =</span><input class="inp" style="font-size:11px;padding:5px 8px" type="text" inputmode="decimal" value="${a.fxRate?a.fxRate:""}" aria-label="Exchange rate for ${esc(a.name)} in ${esc(currency.code)}" placeholder="rate" onchange="setAccFxRate('${a.id}',this.value)"><span class="fz9 muted">${esc(currency.code)}</span></div>${eq!==null?`<div class="fz9 muted mt4">&#8776; ${fmt(eq)}</div>`:""}`:""}<button class="btn btn-g btn-sm w100 mt8" onclick="openReconciliation('${escJs(a.id)}')">Reconcile account</button>${a.lastReconciliation?`<div class="fz11 muted">Last reconciled: ${esc(a.lastReconciliation.date)}</div>`:""}</div>`;}).join("")}</div>
+  <div class="grid2 mb12">${accounts.map(a=>{const bal=getAccountBalance(a.id);const cnt=txnCountForAccount(a.id);const ic=accIcon(a);const acCode=a.currency||currency.code;const isForeign=acCode!==currency.code;const eq=acctPrimaryEquiv(a);return`<div class="acc-card"><div class="flex g8 mb8"><div style="width:34px;height:34px;border-radius:8px;background:${a.color}20;display:flex;align-items:center;justify-content:center;color:${a.color};font-size:16px">${ic}</div><div style="flex:1;min-width:0"><div class="fw7 fz12 ellip">${esc(a.name)}</div><div class="fz9 muted">${cnt} txns${isForeign?" · "+esc(acCode):""}</div></div><button class="account-delete" aria-label="Delete ${esc(a.name)} account" title="Delete account" onclick="deleteAccount('${escJs(a.id)}')" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">&#10005;</button></div><div class="fw8 fz16">${fmtCur(bal,acCode)}</div>${isForeign?`<div class="flex g6 mt8" style="align-items:center"><span class="fz9 muted" style="white-space:nowrap">1 ${esc(acCode)} =</span><input class="inp" style="font-size:11px;padding:5px 8px" type="text" inputmode="decimal" value="${a.fxRate?a.fxRate:""}" aria-label="Exchange rate for ${esc(a.name)} in ${esc(currency.code)}" placeholder="rate" onchange="setAccFxRate('${a.id}',this.value)"><span class="fz9 muted">${esc(currency.code)}</span></div>${eq!==null?`<div class="fz9 muted mt4">&#8776; ${fmt(eq)}</div>`:""}`:""}<button class="btn btn-g btn-sm w100 mt8" onclick="openReconciliation('${escJs(a.id)}')">Reconcile account</button>${a.lastReconciliation?`<div class="fz11 muted">Last reconciled: ${esc(a.lastReconciliation.date)}</div>`:""}</div>`;}).join("")}</div>
   <div class="card"><div class="fz12 fw7 mb10">Add Account</div>
     <div style="display:grid;gap:10px">
       <input class="inp" id="newAccName" value="${esc(draftAccName)}" oninput="draftAccName=this.value" placeholder="Account name (e.g. GTBank, Opay)">
-      <select class="inp" id="newAccType"><option value="bank">&#127981; Bank Account</option><option value="cash">&#128181; Cash</option><option value="mobile">&#128242; Mobile Money</option><option value="savings">&#127968; Savings</option></select>
+      <select class="inp" id="newAccType"><option value="bank">&#127974; Bank Account</option><option value="cash">&#128181; Cash</option><option value="mobile">&#128242; Mobile Money</option><option value="savings">&#128176; Savings</option></select>
       <select class="inp" id="newAccCurrency">${CURRENCIES.map(c=>`<option value="${c.code}" ${c.code===currency.code?"selected":""}>${c.symbol} ${c.code} — ${c.label}</option>`).join("")}</select>
       <div><span class="edit-label">Color</span><div class="swatch-row">${ACC_COLORS.map(c=>`<button type="button" class="color-swatch ${newAccColor===c?"sel":""}" style="background:${c}" onclick="selectAccColor('${c}')" title="${c}"></button>`).join("")}</div></div>
       <button class="btn btn-p w100" style="justify-content:center" onclick="addAccount()">+ Add Account</button>
@@ -2275,8 +2309,19 @@ window.handleShortcutAction=function(action){
     render();showModal("addtx");if(action==="addincome"&&typeof setTT==="function")try{setTT("income");}catch(e){}
     return;
   }
-  if(["home","stats","history","projects"].includes(action)){if(settingsOpen)closeSettings();goTo(action);}
+  const views={home:"dashboard",stats:"stats",history:"transactions",projects:"projects"};if(views[action]){if(settingsOpen)closeSettings();goTo(views[action]);}
+  if(action==="bankalerts")openBankAlerts();
 };
+// Header shortcut to Bank Alerts (Full build): badge = detections waiting for review.
+function updateBankBtn(){
+  const b=$("bankBtn");if(!b)return;
+  if(appFlavor!=="full"){b.style.display="none";return;}
+  b.style.display="";
+  const n=bankAlertsEnabled?getPendingBankAlerts().length:0,badge=$("bankBadge");
+  if(badge){badge.style.display=n?"":"none";badge.textContent=n>99?"99+":String(n);}
+  b.setAttribute("aria-label",n?n+" bank alerts to review":"Bank alerts");
+}
+function openBankAlerts(){if(typeof closeTools==="function")closeTools();if(typeof notifOpen!=="undefined"&&notifOpen)closeNotifCenter();openSettings("notifications");}
 function getPendingBankAlerts(){
   if(!window.Android||!window.Android.getPendingBankAlerts)return[];
   try{return JSON.parse(window.Android.getPendingBankAlerts()||"[]");}catch(e){return[];}
@@ -2298,7 +2343,8 @@ function confirmBankAlert(idx){
   window._txAcc=account?.id||null;window._bankAccountConfirmed=false;
   if($('txAccLabel'))$('txAccLabel').textContent=account?account.name+' ('+alertCurrency+') — tap to confirm account':'Select a '+alertCurrency+' account';
   setAmountValue('txAmt',a.amount);
-  if($('txDesc'))$('txDesc').value=a.text||'';
+  if($('txDesc')){$('txDesc').value='';$('txDesc').placeholder='Your own description (e.g. Rent for Dec)';}
+  if(a.text&&$('txDesc')){const bn=document.createElement('div');bn.className='bank-note';bn.id='txBankNote';bn.innerHTML='<div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text"></div><button type="button" class="btn btn-g btn-sm mt4">Use as description</button>';bn.querySelector('.bank-note-text').textContent=a.text;bn.querySelector('button').onclick=()=>{$('txDesc').value=a.text;$('txDesc').focus();};$('txDesc').parentElement.appendChild(bn);}
   if($('txDate')&&a.timestamp)$('txDate').value=toLocalISODate(new Date(a.timestamp));
   setTT(a.type==='income'?'income':'expense');
   window._bankTypeConfirmed=a.parserVersion===2&&(a.type==='income'||a.type==='expense');
@@ -2472,7 +2518,7 @@ function checkBudgetAlerts(tx){
 
 // ── NOTIFICATION CENTER ──
 let notifications=[],notifOpen=false;
-const NOTIF_ICONS={project:"&#128188;",reversal:"&#9203;",sub:"&#128257;",spike:"&#128202;",debt:"&#129309;",ajo:"&#129309;",forecast:"&#128200;",challenge:"&#128293;",budget:"&#9888;&#65039;",bill:"&#128197;",recurring:"&#128257;",goal:"&#127919;",bank:"&#127974;",backup:"&#128190;",info:"&#128276;"};
+const NOTIF_ICONS={project:"&#128193;",share:"&#128101;",reversal:"&#9203;",sub:"&#128198;",spike:"&#128202;",debt:"&#128184;",ajo:"&#129309;",forecast:"&#128302;",challenge:"&#128293;",budget:"&#9888;&#65039;",bill:"&#128197;",recurring:"&#128257;",goal:"&#127919;",bank:"&#128233;",backup:"&#128190;",info:"&#128276;"};
 function persistNotifs(){try{appStorage.setItem("ffd_notifs",JSON.stringify(notifications));}catch(e){}}
 function pushNotif(key,type,title,body,action){
   if(key&&notifications.some(n=>n.key===key))return false;
@@ -2768,7 +2814,7 @@ function backupData(){return {
 }
 
 // ── DATA ACTIONS ──
-function resetAll(){if(confirm("Clear ALL data and start fresh?")){["ffd_tx","ffd_bd","ffd_acc","ffd_projects","ffd_commitments","ffd_ec","ffd_ic","ffd_pro","ffd_rec","ffd_bio","ffd_hidecats","ffd_bankalerts","ffd_homelayout","ffd_catorder","ffd_goals","ffd_pin","ffd_reminders","ffd_onboard","ffd_usertags","ffd_homecards","ffd_hiddensections"].forEach(k=>appStorage.removeItem(k));txns=[];budgets=[];projects=[];commitments=[];importRules=[];accounts=[{id:"cash",name:"Cash",type:"cash",color:"#22c55e",currency:currency.code}];userEC={};userIC={};profile={name:""};recurring=[];scheduledPayments=[];importHistory=[];biometricEnabled=false;hiddenDefaultCats={expense:[],income:[]};bankAlertsEnabled=false;homeLayout=DEFAULT_HOME_LAYOUT.slice();showBalanceHome=true;showAccountsHome=true;showNetworthChartHome=false;hiddenHomeSections=["trend","tools"];catOrder={expense:[],income:[]};goals=[];userTags=[];pinHash="";pinLockActive=false;remindersEnabled=false;onboardComplete=false;onboardStep=0;notifications=[];ffx=ffxFresh();closeTools();appStorage.removeItem("ffd_aikey");appStorage.removeItem("ffd_lastbackup");updateNotifBadge();if(window.Android&&window.Android.cancelReminders)window.Android.cancelReminders();save();closeSettings();}}
+function resetAll(){if(confirm("Clear ALL data and start fresh?")){["ffd_tx","ffd_bd","ffd_acc","ffd_projects","ffd_commitments","ffd_ec","ffd_ic","ffd_pro","ffd_rec","ffd_bio","ffd_hidecats","ffd_bankalerts","ffd_homelayout","ffd_catorder","ffd_goals","ffd_pin","ffd_reminders","ffd_onboard","ffd_usertags","ffd_homecards","ffd_hiddensections"].forEach(k=>appStorage.removeItem(k));txns=[];budgets=[];projects=[];commitments=[];importRules=[];accounts=[{id:"cash",name:"Cash",type:"cash",color:"#22c55e",currency:currency.code}];userEC={};userIC={};profile={name:""};recurring=[];scheduledPayments=[];importHistory=[];biometricEnabled=false;hiddenDefaultCats={expense:[],income:[]};bankAlertsEnabled=false;homeLayout=DEFAULT_HOME_LAYOUT.slice();showBalanceHome=true;showAccountsHome=true;showNetworthChartHome=false;hiddenHomeSections=["trend"];catOrder={expense:[],income:[]};goals=[];userTags=[];pinHash="";pinLockActive=false;remindersEnabled=false;onboardComplete=false;onboardStep=0;notifications=[];ffx=ffxFresh();closeTools();appStorage.removeItem("ffd_aikey");appStorage.removeItem("ffd_lastbackup");updateNotifBadge();if(window.Android&&window.Android.cancelReminders)window.Android.cancelReminders();save();closeSettings();}}
 function validateBackupData(d){
   const fail=m=>{throw new Error(m);},obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
   if(!obj(d)||!Array.isArray(d.txns)||!Array.isArray(d.accounts)||!d.accounts.length)fail('Not a FinanceFlow backup: transactions and accounts are required.');
@@ -2828,10 +2874,10 @@ function applyBackupData(d){
   hiddenDefaultCats=d.hiddenDefaultCats&&typeof d.hiddenDefaultCats==="object"?d.hiddenDefaultCats:{expense:[],income:[]};
   if(!Array.isArray(hiddenDefaultCats.expense))hiddenDefaultCats.expense=[];
   if(!Array.isArray(hiddenDefaultCats.income))hiddenDefaultCats.income=[];
-  const validSecs=["balance","pulse","tools","accounts","networthchart","goals","stats","chart","trend","insights","budget","recent"];
+  const validSecs=["balance","pulse","quick","tools","accounts","networthchart","goals","stats","chart","trend","insights","budget","recent"];
   if(Array.isArray(d.homeLayout)){
     const arr=expandNetworthKey(d.homeLayout);
-    if(arr.every(x=>validSecs.includes(x))){if(!arr.includes("pulse"))arr.splice(arr.indexOf("balance")+1,0,"pulse");if(!arr.includes("tools"))arr.splice(arr.indexOf("pulse")+1,0,"tools");validSecs.forEach(k=>{if(!arr.includes(k))arr.push(k);});homeLayout=arr;}
+    if(arr.every(x=>validSecs.includes(x))){if(!arr.includes("pulse"))arr.splice(arr.indexOf("balance")+1,0,"pulse");if(!arr.includes("tools"))arr.splice(arr.indexOf("pulse")+1,0,"tools");if(!arr.includes("quick"))arr.splice(arr.indexOf("tools"),0,"quick");validSecs.forEach(k=>{if(!arr.includes(k))arr.push(k);});homeLayout=arr;}
   }
   if(d.homeCards&&typeof d.homeCards==="object"){showBalanceHome=d.homeCards.balance!==false;showAccountsHome=d.homeCards.accounts!==false;showNetworthChartHome=d.homeCards.networthchart!==false;}
   hiddenHomeSections=Array.isArray(d.hiddenHomeSections)?d.hiddenHomeSections:[];
@@ -2924,7 +2970,7 @@ function showModal(type,id){
     mc.innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal modal-lg entry-modal edit-entry" onclick="event.stopPropagation()"><div class="modal-handle"></div><div class="flex-b mb16"><span class="fz16 fw7">Edit Transaction</span><div class="flex g6"><button class="btn btn-sm btn-g" onclick="duplicateTx('${t.id}')" title="Duplicate">&#128203;</button><button class="btn btn-sm btn-rd" onclick="deleteTx('${t.id}');showModal('close')">&#128465;</button><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')">&#10005;</button></div></div>${ffxEditExtras(t)}
     <div><span class="edit-label">Type</span><div class="flex g4"><button class="btn w100" id="eExp" style="border:1px solid ${t.type==="expense"?"var(--red)":"var(--border)"};background:${t.type==="expense"?"rgba(239,68,68,.1)":"transparent"};color:${t.type==="expense"?"var(--red)":"var(--muted)"};padding:11px" onclick="eSetType('expense')">Expense</button><button class="btn w100" id="eInc" style="border:1px solid ${t.type==="income"?"var(--green)":"var(--border)"};background:${t.type==="income"?"rgba(34,197,94,.1)":"transparent"};color:${t.type==="income"?"var(--green)":"var(--muted)"};padding:11px" onclick="eSetType('income')">Income</button><button class="btn w100 btn-g" style="padding:11px" onclick="convertToTransfer('${t.id}')">&#8646; Transfer</button></div></div>
     <div class="entry-body" style="display:grid;gap:6px"><div><span class="edit-label">Date</span><input class="inp" type="date" id="eDate" value="${t.date}"></div>
-    <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="eDesc" value="${esc(t.description)}" autocomplete="off" oninput="onDescInput('e')"><div class="suggest-box" id="eDescSuggest"></div></div>
+    <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="eDesc" value="${esc(t.description)}" placeholder="${t.bankNote?"Your own description":""}" autocomplete="off" oninput="onDescInput('e')"><div class="suggest-box" id="eDescSuggest"></div></div>${t.bankNote?`<div class="bank-note"><div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text">${esc(t.bankNote)}</div></div>`:""}
 
     <div><span class="edit-label">Amount (selected account currency)</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="eAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('eAmt')" title="Calculator">&#129518;</button></div></div>
     <div><span class="edit-label">Category</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openCatPicker('_eType','_eCat','_eSub','eCatLabel')"><span id="eCatLabel"></span><span class="muted">&#8250;</span></button></div>
@@ -3116,7 +3162,7 @@ function addTx(keepOpen){
   const newTx={id:uid(),date:$("txDate").value,description:$("txDesc").value,tags:(window._txTags||[]).slice(),amount:a,type:window._txT||"expense",category:window._txCat,subcategory:window._txSub||"",accountId:window._txAcc,projectId:(window._txT||"expense")==="expense"?$("txProject")?.value||"":"",source:"Manual",receipt:window._txReceipt||null,cleared:!!window._txFromBankAlert};
   if(window._ffxFund&&newTx.type==="income"){newTx.projectId=window._ffxFund;newTx.funding=true;}
   if(!validateBankAlertEntry(newTx))return;
-  if(window._bankAlertId){newTx.source="Bank Alert";newTx.bankAlertId=window._bankAlertId;newTx.externalReference=window._bankAlertMeta?.reference||"";newTx.bankAlertPackage=window._bankAlertMeta?.packageName||"";newTx.cleared=false;}
+  if(window._bankAlertId){newTx.source="Bank Alert";newTx.bankAlertId=window._bankAlertId;newTx.externalReference=window._bankAlertMeta?.reference||"";newTx.bankAlertPackage=window._bankAlertMeta?.packageName||"";if(window._bankAlertMeta?.text)newTx.bankNote=String(window._bankAlertMeta.text).slice(0,500);newTx.cleared=false;}
   txns.push(newTx);ffxRememberAccount(newTx.accountId);haptic("success");
   // Feature 2: recurring
   if($("txRec")?.checked){
@@ -3525,7 +3571,7 @@ scanNotifications();updateNotifBadge();ffxInitUX();ffxInitVisit();
 relock(); // cold-start lock check; subsequent checks come from native onResume via relock() too
 syncWidgetData(); // widget should reflect current data as soon as the app opens, not just on next save()
 // Surface any bank alerts detected while the app was closed
-if(bankAlertsEnabled){const pend=getPendingBankAlerts();if(pend.length)showToast("🔔 "+pend.length+" bank alert"+(pend.length>1?"s":"")+" detected — review in Settings","warn");}
+if(bankAlertsEnabled){const pend=getPendingBankAlerts();if(pend.length)showToast("🔔 "+pend.length+" bank alert"+(pend.length>1?"s":"")+" detected — tap 📩 at the top to review","warn");}
 
 </script>
 </body>

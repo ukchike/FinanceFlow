@@ -91,7 +91,7 @@ async function ffsCreate(kind,localId){
   ffxSave();
   await ffsSyncSpace(ffsSpace(r.gid));
   ffsUI.openSpace=r.gid;openTool("share");
-  showToast("🤝 Shared. Now invite someone.","green");
+  showToast("👥 Shared. Now invite someone.","green");
 }
 async function ffsMakeInvite(spaceId,role){
   const sp=ffsSpace(spaceId);if(!sp||sp.role!=="owner")return;
@@ -124,7 +124,7 @@ async function ffsJoin(text){
   ffsSpaces().push(sp);ffxSave();
   await ffsSyncSpace(sp);
   ffsUI.openSpace=sp.id;ffsUI.joinText="";openTool("share");
-  showToast("🤝 Joined “"+name+"”","green");
+  showToast("👥 Joined “"+name+"”","green");
 }
 
 // ── applying what others changed ──
@@ -187,7 +187,7 @@ async function ffsSyncSpace(sp){
       if(r.seq!==null&&r.seq!==undefined&&r.seq>sp.cursor){/* our own writes come back on the next pull; cursor stays so others' interleaved items aren't skipped */}
     }
     sp.sent=sentNow;sp.error="";sp.lastSync=Date.now();ffxSave();
-    if(incoming>0){try{pushNotif("share:"+sp.id+":"+Date.now(),"share","🤝 "+sp.name,incoming+" new shared entr"+(incoming===1?"y":"ies"),"");}catch(e){}}
+    if(incoming>0){try{pushNotif("share:"+sp.id+":"+Date.now(),"share","👥 "+sp.name,incoming+" new shared entr"+(incoming===1?"y":"ies"),"");}catch(e){}}
     return true;
   }catch(e){sp.error="offline";return false;}
 }
@@ -244,8 +244,8 @@ function ffsEditExtra(t){
 }
 function ffsShareButton(kind,localId){
   const sp=kind==="project"?ffsSharedProject(localId):ffsSharedBudget(localId);
-  if(sp)return`<button class="btn btn-g btn-sm" onclick="ffsUI.openSpace='${escJs(sp.id)}';openTool('share')">🤝 Shared · ${(sp.members||[]).filter(m=>!m.revoked).length||1}</button>`;
-  return`<button class="btn btn-g btn-sm" onclick="${ffsAvailable()?`ffsCreate('${kind}','${escJs(localId)}')`:`alert('Sharing needs the Full app version.')`}">🤝 Share</button>`;
+  if(sp)return`<button class="btn btn-g btn-sm" onclick="ffsUI.openSpace='${escJs(sp.id)}';openTool('share')">👥 Shared · ${(sp.members||[]).filter(m=>!m.revoked).length||1}</button>`;
+  return`<button class="btn btn-g btn-sm" onclick="${ffsAvailable()?`ffsCreate('${kind}','${escJs(localId)}')`:`alert('Sharing needs the Full app version.')`}">👥 Share</button>`;
 }
 function ffsStatusLine(sp){
   if(sp.removed)return`<span class="red">You were removed from this space</span>`;
@@ -266,11 +266,11 @@ function ffsSpaceHTML(sp){
   </div>`:""}</div>`;
 }
 function ffsShareHTML(){
-  if(!ffsAvailable())return`<div class="card tac" style="padding:22px"><div style="font-size:34px">🤝</div><div class="fz13 fw7 mt8">Sharing needs the Full app</div><div class="fz11 muted mt4">Install the Full version (it has internet access) to share projects and budgets with family.</div></div>`;
+  if(!ffsAvailable())return`<div class="card tac" style="padding:22px"><div style="font-size:34px">👥</div><div class="fz13 fw7 mt8">Sharing needs the Full app</div><div class="fz11 muted mt4">Install the Full version (it has internet access) to share projects and budgets with family.</div></div>`;
   const url=ffx.prefs.syncUrl||"",spaces=ffsSpaces();
   return`<div class="fz11 muted mb10">Share a project or budget with family. Everyone needs FinanceFlow. Entries are end-to-end encrypted — the server can't read them.</div>
   <div class="card mb8"><div class="fz12 fw7 mb6">Sync server</div><input class="inp mb6" id="ffsUrl" value="${esc(url)}" placeholder="https://financeflow-sync.yourname.workers.dev" autocapitalize="off" autocorrect="off" onchange="ffsSetUrl(this.value)"><div class="flex g6"><button class="btn btn-g btn-sm" onclick="ffsSetUrl($('ffsUrl').value);ffsTestUrl()">Test connection</button><span class="fz11 ${ffsUI.test==="ok"?"green":"red"}">${ffsUI.test==="ok"?"✓ Connected":ffsUI.test==="bad"?"✗ Not a FinanceFlow server":ffsUI.test==="…"?"Checking…":""}</span></div><div class="fz10 muted mt6">The owner sets this up once; people you invite get it automatically from the invite.</div></div>
   <div class="card mb8"><div class="fz12 fw7 mb6">Join with an invite</div><textarea class="inp mb6" id="ffsJoin" rows="2" placeholder="Paste the invite message or code (FF1.…)">${esc(ffsUI.joinText||"")}</textarea><button class="btn btn-p w100" style="justify-content:center" onclick="ffsJoin($('ffsJoin').value)">Join</button></div>
   <div class="flex-b mb6"><div class="fz12 fw7">Your shared spaces</div>${spaces.length?`<button class="btn btn-g btn-sm" onclick="ffsSyncAll(true)">🔄 Sync now</button>`:""}</div>
-  ${spaces.map(ffsSpaceHTML).join("")||`<div class="card tac fz11 muted" style="padding:18px">Nothing shared yet. Open a project or a budget and tap 🤝 Share.</div>`}`;
+  ${spaces.map(ffsSpaceHTML).join("")||`<div class="card tac fz11 muted" style="padding:18px">Nothing shared yet. Open a project or a budget and tap 👥 Share.</div>`}`;
 }

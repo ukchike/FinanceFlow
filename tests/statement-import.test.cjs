@@ -174,8 +174,8 @@ test('navigation identifies current page and recommended layout keeps financial 
   const run=app();run(`V='transactions';renderNav();`);
   assert.ok(run(`$('bnav').innerHTML`).includes('aria-label="Transactions" aria-current="page"'));
   run(`homeLayout=['recent','balance'];hiddenHomeSections=['budget'];restoreDefaultHome();`);
-  assert.equal(run('homeLayout.slice(0,7).join(",")'),'balance,pulse,tools,accounts,stats,budget,recent');
-  assert.equal(run('showNetworthChartHome'),false);assert.equal(run('hiddenHomeSections.join(",")'),'trend,tools');
+  assert.equal(run('homeLayout.slice(0,8).join(",")'),'balance,pulse,quick,tools,accounts,stats,budget,recent');
+  assert.equal(run('showNetworthChartHome'),false);assert.equal(run('hiddenHomeSections.join(",")'),'trend');
 });
 
 test('legacy PIN upgrades after correct entry and salted hashes differ for the same PIN',async()=>{
