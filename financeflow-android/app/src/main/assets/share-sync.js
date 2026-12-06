@@ -45,8 +45,9 @@ function ffsObject(sp){
 }
 function ffsOwnEntries(sp){
   const out={};
-  if(sp.kind==="project"){txns.forEach(t=>{if(t.projectId===sp.localId&&!t.private&&!t.foreign)out[t.id]=ffsPack(t);});}
-  else{const b=budgets.find(x=>x.id===sp.localId);if(b)txns.forEach(t=>{if(t.type==="expense"&&t.category===b.cat&&!t.private&&!t.foreign)out[t.id]=ffsPack(t);});}
+  const since=sp.since||"";
+  if(sp.kind==="project"){txns.forEach(t=>{if(t.date>=since&&t.projectId===sp.localId&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
+  else{const b=budgets.find(x=>x.id===sp.localId);if(b)txns.forEach(t=>{if(t.date>=since&&t.type==="expense"&&t.category===b.cat&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
   return out;
 }
 const ffsPack=t=>({d:t.date,a:Number(t.amount)||0,ty:t.type,c:t.category||"",sc:t.subcategory||"",ds:t.description||"",f:t.funding?1:0,cur:(accounts.find(a=>a.id===t.accountId)||{}).currency||currency.code});
@@ -60,9 +61,10 @@ function ffsAuthorName(sp,mid){const m=(sp.members||[]).find(x=>x.id===mid);retu
 // Foreign entries for a shared project/budget, ready to merge into totals.
 function ffsForeignFor(sp){
   const store=ffsForeign()[sp.id]||{},out=[];
-  for(const id of Object.keys(store)){const e=store[id];const t=ffsUnpack(sp,id,e.o,e.by);if(!t)continue;t.authorName=ffsAuthorName(sp,e.by);if(sp.kind==="project")t.projectId=sp.localId;out.push(t);}
+  for(const id of Object.keys(store)){const e=store[id];const t=ffsUnpack(sp,id,e.o,e.by);if(!t)continue;if(t.cur&&t.cur!==currency.code)continue;t.authorName=ffsAuthorName(sp,e.by);if(sp.kind==="project")t.projectId=sp.localId;out.push(t);}
   return out;
 }
+function ffsOtherCurrency(sp){const store=ffsForeign()[sp.id]||{};return Object.values(store).filter(e=>e&&e.o&&e.o.cur&&e.o.cur!==currency.code).length;}
 function ffsProjectForeign(pid){const sp=ffsSpaces().find(s=>s.kind==="project"&&s.localId===pid);return sp?ffsForeignFor(sp):[];}
 function ffsBudgetForeignSpent(cat,sub,startStr,endStr){
   let sum=0;
@@ -106,7 +108,7 @@ function ffsInviteText(code,sp){
 }
 function ffsParseCode(text){
   const m=String(text||"").match(/FF1\.([A-Za-z0-9_-]{20,})/);if(!m)return null;
-  try{const o=JSON.parse(new TextDecoder().decode(ffsUnB64(m[1])));if(!o||!/^https:\/\//.test(o.u)&&!window.FFS_TEST)return null;if(!o.g||!o.i||!o.s||!o.k)return null;return o;}catch(e){return null;}
+  try{const o=ffSafeDeep(JSON.parse(new TextDecoder().decode(ffsUnB64(m[1]))));if(!o||!/^https:\/\//.test(o.u)&&!window.FFS_TEST)return null;if(!o.g||!o.i||!o.s||!o.k)return null;return o;}catch(e){return null;}
 }
 async function ffsJoin(text){
   if(!ffsAvailable())return alert("Sharing needs the Full app version and an internet connection.");
@@ -114,13 +116,13 @@ async function ffsJoin(text){
   if(ffsSpace(o.g))return alert("You're already in this shared space.");
   const r=await ffsCall(o.u,"join",{gid:o.g,inviteId:o.i,secret:o.s,label:await ffsEnc(o.k,{n:ffsMyLabel()})});
   if(!r.ok)return alert(r.message||"Couldn't join.");
-  const meta=await ffsDec(o.k,r.meta)||{kind:o.t,name:o.n};
+  const meta=ffSafeDeep(await ffsDec(o.k,r.meta)||{kind:o.t,name:o.n});
   const kind=meta.kind==="budget"?"budget":"project",name=String(meta.name||o.n||"Shared").slice(0,80);
   // Merge: link to an existing local project/budget of the same name instead of duplicating it.
   let localId=null;
   const existing=kind==="project"?projects.find(p=>p.name.trim().toLowerCase()===name.trim().toLowerCase()):budgets.find(b=>b.cat.trim().toLowerCase()===name.trim().toLowerCase());
   if(existing&&confirm("You already have a "+kind+" called “"+name+"”.\n\nOK = merge it with the shared one (your existing entries become shared too).\nCancel = add the shared one as a separate "+kind+".")){localId=existing.id;}
-  const sp={id:o.g,url:o.u,token:r.token,mid:r.mid,role:r.role,key:o.k,kind,localId:localId||"",name,cursor:0,members:[],sent:{},objHash:"",lastSync:0,error:"",pendingCreate:!localId,merged:!!localId};
+  const sp={id:o.g,url:o.u,token:r.token,mid:r.mid,role:r.role,key:o.k,kind,localId:localId||"",since:localId?"":toLocalISODate(new Date()),name,cursor:0,members:[],sent:{},objHash:"",lastSync:0,error:"",pendingCreate:!localId,merged:!!localId};
   ffsSpaces().push(sp);ffxSave();
   await ffsSyncSpace(sp);
   ffsUI.openSpace=sp.id;ffsUI.joinText="";openTool("share");
@@ -141,7 +143,7 @@ function ffsApplyObject(sp,o){
   }else{
     let b=budgets.find(x=>x.id===sp.localId);
     if(!b){b=budgets.find(x=>x.cat===o.cat);if(b)sp.localId=b.id;}
-    if(!b){b={id:uid(),cat:o.cat,limit:0,period:"month"};budgets.push(b);sp.localId=b.id;b.rolloverStart=getRangeFor("month",new Date()).startStr;b.rolloverPeriod="month";}
+    if(!b){b={id:uid(),cat:o.cat,limit:0,period:"month",subs:[]};budgets.push(b);sp.localId=b.id;b.rolloverStart=getRangeFor("month",new Date()).startStr;b.rolloverPeriod="month";}
     b.limit=Math.max(0,Number(o.limit)||0);if(PERIOD_LABELS[o.period])b.period=o.period;
     if(Array.isArray(o.subs)&&o.subs.length)b.subs=o.subs.map(s=>({name:String(s.name).slice(0,60),limit:Math.max(0,Number(s.limit)||0)}));
     sp.name=b.cat;
@@ -156,10 +158,10 @@ async function ffsSyncSpace(sp){
     while(more&&guard++<30){
       const r=await ffsCall(sp.url,"pull",{token:sp.token,since:sp.cursor});
       if(!r.ok){sp.error=r.error==="unauthorized"?"removed":(r.message||"offline");if(r.error==="unauthorized"){sp.removed=true;}ffxSave();return false;}
-      sp.role=r.role;sp.members=await Promise.all((r.members||[]).map(async m=>({id:m.id,role:m.role,revoked:m.revoked,label:((await ffsDec(sp.key,m.label))||{}).n||"Member"})));
+      sp.role=r.role;sp.members=await Promise.all((r.members||[]).map(async m=>({id:m.id,role:m.role,revoked:m.revoked,label:ffSafeStr(String(((await ffsDec(sp.key,m.label))||{}).n||"Member").slice(0,40))})));
       const store=ffsForeign()[sp.id]||(ffsForeign()[sp.id]={});
       for(const it of r.items){
-        const o=await ffsDec(sp.key,it.payload);
+        const o=ffSafeDeep(await ffsDec(sp.key,it.payload));
         if(it.kind==="tx"){
           if(it.author===sp.mid)continue;
           if(it.deleted||!o){delete store[it.id];continue;}
@@ -255,7 +257,8 @@ function ffsStatusLine(sp){
 function ffsSpaceHTML(sp){
   const members=(sp.members||[]).filter(m=>!m.revoked),owner=sp.role==="owner";
   const inv=ffsUI.invite&&ffsUI.invite.spaceId===sp.id?ffsUI.invite:null;
-  return`<div class="card mb8"><div class="flex-b"><div style="min-width:0"><div class="fz13 fw8 ellip">${sp.kind==="project"?"💼":"🎯"} ${esc(sp.name)}</div><div class="fz10 muted">${esc(ffsRoleLabel(sp.role))} · ${ffsStatusLine(sp)}</div></div><button class="btn btn-g btn-sm" onclick="ffsUI.openSpace=${ffsUI.openSpace===sp.id?"null":`'${escJs(sp.id)}'`};ffxRender()">${ffsUI.openSpace===sp.id?"Hide":"Open"}</button></div>
+  const oc=ffsOtherCurrency(sp);
+  return`<div class="card mb8">${oc?`<div class="msg msg-err fz11 mb8" style="display:block">${oc} shared entr${oc===1?"y is":"ies are"} in another currency and not counted in your totals.</div>`:""}<div class="flex-b"><div style="min-width:0"><div class="fz13 fw8 ellip">${sp.kind==="project"?"📁":"🎯"} ${esc(sp.name)}</div><div class="fz10 muted">${esc(ffsRoleLabel(sp.role))} · ${ffsStatusLine(sp)}</div></div><button class="btn btn-g btn-sm" onclick="ffsUI.openSpace=${ffsUI.openSpace===sp.id?"null":`'${escJs(sp.id)}'`};ffxRender()">${ffsUI.openSpace===sp.id?"Hide":"Open"}</button></div>
   ${ffsUI.openSpace===sp.id?`<div class="mt8">
     <div class="fz11 fw7 mb6">People</div>
     ${members.map(m=>`<div class="ffx-row"><div style="min-width:0"><div class="fz12 fw6 ellip">${esc(m.label)}${m.id===sp.mid?" (you)":""}</div><div class="fz10 muted">${esc(ffsRoleLabel(m.role))}</div></div>${owner&&m.role!=="owner"?`<div class="flex g6"><button class="btn btn-g btn-sm" onclick="ffsSetRole('${escJs(sp.id)}','${escJs(m.id)}','${m.role==="editor"?"viewer":"editor"}')">Make ${m.role==="editor"?"viewer":"editor"}</button><button class="btn btn-rd btn-sm" onclick="ffsSetRole('${escJs(sp.id)}','${escJs(m.id)}','revoke')">Remove</button></div>`:""}</div>`).join("")}

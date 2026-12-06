@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' http://127.0.0.1:* http://localhost:*; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
@@ -630,7 +631,7 @@ function secureStorageAvailable(){return !!(window.Android?.supportsSecureStorag
 // write goes through the encrypted native store, and most saves touch just one or two keys.
 const _storeMemo=new Map();
 const appStorage={
-  getItem(key){if(!secureStorageReady)return localStorage.getItem(key);const result=JSON.parse(window.Android.getSecureItem(key));if(!result.ok)throw Error(result.error);return result.found?result.value:null;},
+  getItem(key){if(!secureStorageReady)return localStorage.getItem(key);if(_storeMemo.has(key))return _storeMemo.get(key);const result=JSON.parse(window.Android.getSecureItem(key));if(!result.ok)throw Error(result.error);const v=result.found?result.value:null;if(v!==null)_storeMemo.set(key,v);return v;},
   setItem(key,value){const v=String(value);if(_storeMemo.get(key)===v)return;if(!secureStorageReady)localStorage.setItem(key,v);else if(!window.Android.setSecureItem(key,v))throw Error('Encrypted storage write failed');_storeMemo.set(key,v);},
   removeItem(key){_storeMemo.delete(key);if(!secureStorageReady)return localStorage.removeItem(key);if(!window.Android.removeSecureItem(key))throw Error('Encrypted storage removal failed');},
   get length(){return secureStorageReady?JSON.parse(window.Android.secureKeys()).length:localStorage.length;},
@@ -644,8 +645,8 @@ function prepareSecureStorage(){
     for(const [key,value] of legacy){const found=JSON.parse(window.Android.getSecureItem(key));if(!found.ok)throw Error(found.error);
       if(!found.found){if(!window.Android.setSecureItem(key,value))throw Error('Migration write failed');const verified=JSON.parse(window.Android.getSecureItem(key));if(!verified.ok||verified.value!==value)throw Error('Migration verification failed');}}
     // Verify every encrypted record before retiring any legacy copy or starting the app.
-    for(const key of JSON.parse(window.Android.secureKeys())){const r=JSON.parse(window.Android.getSecureItem(key));if(!r.ok)throw Error(r.error);}
-    _storeMemo.clear();secureStorageReady=true;for(const [key] of legacy)localStorage.removeItem(key);return true;
+    const verified=[];for(const key of JSON.parse(window.Android.secureKeys())){const r=JSON.parse(window.Android.getSecureItem(key));if(!r.ok)throw Error(r.error);if(r.found)verified.push([key,r.value]);}
+    _storeMemo.clear();for(const [k,v] of verified)_storeMemo.set(k,v);secureStorageReady=true;for(const [key] of legacy)localStorage.removeItem(key);return true;
   }catch(e){storageInitializationFailed=true;alert('Secure storage could not initialise. Your records have not been replaced. Keep the app installed and retain your exported backup. '+e.message);return false;}
 }
 // ── CATEGORIES ──
@@ -848,9 +849,15 @@ function budgetSpent(b,bp,date){
 // The limit as configured (category limit, or the sum of subcategory limits for a rollup).
 function budgetBaseLimit(b){return b.limit>0?b.limit:(b.subs||[]).reduce((s,x)=>s+(x.limit||0),0);}
 // Cumulative carry starts at an explicit period; changing the budget resets its carry baseline.
+const _effMemo=new Map();let _effKey="";
 function budgetEffLimit(b,bp,date){
   const base=budgetBaseLimit(b);if(!b.rollover||base<=0)return base;
   const target=getRangeFor(bp,date).startStr;
+  const vk=ffxVer+"|"+txns.length+"|"+(typeof ffxMonthStart==="function"?ffxMonthStart():1);if(vk!==_effKey){_effMemo.clear();_effKey=vk;}
+  const mk=b.id+"|"+bp+"|"+target+"|"+base+"|"+b.rolloverStart+"|"+b.rolloverPeriod;if(_effMemo.has(mk))return _effMemo.get(mk);
+  const v=budgetEffLimitRaw(b,bp,date,base,target);_effMemo.set(mk,v);return v;
+}
+function budgetEffLimitRaw(b,bp,date,base,target){
   const start=FinanceCore.date(b.rolloverStart);
   if(!start||b.rolloverPeriod!==bp||target<=b.rolloverStart)return base;
   let cursor=start,carry=0;
@@ -895,7 +902,7 @@ const esc=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>
 const escJs=s=>esc(String(s||"").replace(/\\/g,"\\\\").replace(/'/g,"\\'"));
 
 // ── AMOUNT INPUT: live thousand-separator formatting ──
-function parseAmount(v){return parseFloat(String(v||"0").replace(/,/g,""))||0;}
+function parseAmount(v){const n=parseFloat(String(v||"0").replace(/,/g,""))||0;return Math.round(n*100)/100;}
 function formatAmountInput(el){
   const caretFromEnd=el.value.length-el.selectionEnd;
   let v=el.value.replace(/[^0-9.]/g,"");
@@ -1074,7 +1081,7 @@ const $=id=>document.getElementById(id);
 function save(){
   ffxDupMemo=null;ffxVer++;try{ffsSyncSoon();}catch(e){}
   appStorage.setItem("ffd_rules",JSON.stringify(importRules));
-  appStorage.setItem("ffd_tx",JSON.stringify(txns));
+  ffSaveTxns();
   appStorage.setItem("ffd_bd",JSON.stringify(budgets));
   appStorage.setItem("ffd_acc",JSON.stringify(accounts));
   appStorage.setItem("ffd_projects",JSON.stringify(projects));
@@ -1103,15 +1110,15 @@ function save(){
   appStorage.setItem("ffd_notifs",JSON.stringify(notifications));
   ffxSave();
   if(remindersEnabled)syncUpcomingBills();
-  syncWidgetData();
+  syncWidgetDataSoon();
 }
 function load(){
   try{importRules=JSON.parse(appStorage.getItem("ffd_rules")||"[]");if(!Array.isArray(importRules))importRules=[];}catch(e){importRules=[];}
   try{importHistory=JSON.parse(appStorage.getItem("ffd_imports")||"[]");if(!Array.isArray(importHistory))importHistory=[];}catch(e){importHistory=[];}
   try{scheduledPayments=JSON.parse(appStorage.getItem("ffd_scheduled")||"[]");if(!Array.isArray(scheduledPayments))scheduledPayments=[];}catch(e){scheduledPayments=[];}
-  try{const t=appStorage.getItem("ffd_tx");if(t)txns=JSON.parse(t);}catch(e){}
+  try{const t=appStorage.getItem("ffd_tx");if(t)txns=JSON.parse(t);ffLoadReceipts();}catch(e){}
   try{const b=appStorage.getItem("ffd_bd");if(b)budgets=JSON.parse(b);}catch(e){}
-  budgets.forEach(b=>{if(!b.period)b.period="month";}); // existing budgets predate per-budget periods — default to Monthly, matching prior behavior
+  budgets.forEach(b=>{if(!b.period)b.period="month";if(!Array.isArray(b.subs))b.subs=[];}); // existing budgets predate per-budget periods — default to Monthly, matching prior behavior
   try{const a=appStorage.getItem("ffd_acc");if(a)accounts=JSON.parse(a);}catch(e){}
   try{const p=appStorage.getItem("ffd_projects");if(p){projects=JSON.parse(p);if(!Array.isArray(projects))projects=[];}}catch(e){projects=[];}
   try{const c=appStorage.getItem("ffd_commitments");if(c){commitments=JSON.parse(c);if(!Array.isArray(commitments))commitments=[];}}catch(e){commitments=[];}
@@ -1184,7 +1191,7 @@ function _getRangeForRaw(mode,d){
 function getLabelFor(mode,date){const d=new Date(date);if(mode==="all"||mode==="custom"||(mode==="month"&&ffxMonthStart()>1))return ffxPeriodLabel(mode,d);if(mode==="week"){const r=getRangeFor(mode,d);const o={day:"numeric",month:"short"};return r.start.toLocaleDateString("en-NG",o)+" – "+r.end.toLocaleDateString("en-NG",o);}if(mode==="month")return MO[d.getMonth()]+" "+d.getFullYear();if(mode==="quarter")return"Q"+(Math.floor(d.getMonth()/3)+1)+" "+d.getFullYear();return""+d.getFullYear();}
 function navPeriod(dir,e){if(e)e.stopPropagation();ffxNavPeriod(dir);}
 function setPMode(m){pMode=m;ppOpen=false;render();}
-function navPeriodB(dir,e){if(e)e.stopPropagation();const d=new Date(pDateB);if(pModeB==="week")d.setDate(d.getDate()+dir*7);else if(pModeB==="month"){d.setDate(1);d.setMonth(d.getMonth()+dir);}else if(pModeB==="quarter"){d.setDate(1);d.setMonth(d.getMonth()+dir*3);}else d.setFullYear(d.getFullYear()+dir);pDateB=d;ppBOpen=false;render();}
+function navPeriodB(dir,e){if(e)e.stopPropagation();const d=new Date(pDateB);if(pModeB==="week")d.setDate(d.getDate()+dir*7);else if(pModeB==="month"){const s0=new Date(getRangeFor("month",d).start);s0.setMonth(s0.getMonth()+dir);d.setTime(s0.getTime());}else if(pModeB==="quarter"){d.setDate(1);d.setMonth(d.getMonth()+dir*3);}else d.setFullYear(d.getFullYear()+dir);pDateB=d;ppBOpen=false;render();}
 function setPModeB(m){pModeB=m;ppBOpen=false;render();}
 function togglePP(e){e.stopPropagation();ppOpen=!ppOpen;if(ppOpen)ppBOpen=false;render();}
 function togglePPB(e){e.stopPropagation();ppBOpen=!ppBOpen;if(ppBOpen)ppOpen=false;render();}
@@ -1193,7 +1200,39 @@ function toggleCmp(){if(!cmpMode&&(pMode==="all"||pMode==="custom")){pMode="mont
 function toggleCat(n){exCats[n]=!exCats[n];render();}
 
 function getCatMap(mode,date,type){const range=getRangeFor(mode,date);const cat={},sub={};txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type===type).forEach(t=>{cat[t.category]=FinanceCore.round((cat[t.category]||0)+primaryAmount(t));if(t.subcategory){const k=t.category+"|||"+t.subcategory;sub[k]=FinanceCore.round((sub[k]||0)+primaryAmount(t));}});return{cat,sub};}
-function getSpent(mode,date,catName,subName){const range=getRangeFor(mode,date);return FinanceCore.round(txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type==="expense"&&t.category===catName&&(!subName||t.subcategory===subName)).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0)+ffsBudgetForeignSpent(catName,subName,range.startStr,range.endStr));}
+// Receipt photos are kept as their own storage records ("ffd_rc_<id>") so saving one entry doesn't
+// re-encrypt every image, and a full disk can't block the transaction list. In memory nothing changes.
+let _rcKeys=null;
+function ffSaveTxns(){
+  const now=new Set(),slim=txns.map(t=>{if(typeof t.receipt==="string"&&t.receipt.startsWith("data:")){const k="ffd_rc_"+String(t.id).replace(/[^A-Za-z0-9_.:-]/g,"_");appStorage.setItem(k,t.receipt);now.add(k);return Object.assign({},t,{receipt:"@rc"});}return t;});
+  appStorage.setItem("ffd_tx",JSON.stringify(slim));
+  if(_rcKeys)for(const k of _rcKeys)if(!now.has(k)){try{appStorage.removeItem(k);}catch(e){}}
+  _rcKeys=now;
+}
+function ffLoadReceipts(){
+  _rcKeys=new Set();
+  txns.forEach(t=>{if(t&&t.receipt==="@rc"){const k="ffd_rc_"+String(t.id).replace(/[^A-Za-z0-9_.:-]/g,"_");let v=null;try{v=appStorage.getItem(k);}catch(e){}if(v){t.receipt=v;_rcKeys.add(k);}else t.receipt=null;}});
+}
+// Spending index: expenses grouped by category (and category+subcategory), sorted by date with
+// running totals, rebuilt only when the data changes. Budgets ask for a date range and get the
+// answer with two binary searches instead of re-reading every transaction.
+let _spIdx=null,_spKey="";
+function ffSpendIndex(){
+  const key=ffxVer+"|"+txns.length+"|"+accounts.length;
+  if(_spIdx&&_spKey===key&&_spIdx.ref===txns)return _spIdx;
+  const m=new Map();
+  for(const t of txns){if(t.type!=="expense"||!t.date)continue;const a=primaryAmount(t);
+    for(const k of [t.category+"\u0001*",t.category+"\u0001"+(t.subcategory||"")]){let e=m.get(k);if(!e){e=[];m.set(k,e);}e.push([t.date,a]);}}
+  const idx=new Map();
+  m.forEach((rows,k)=>{rows.sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:0);const d=new Array(rows.length),p=new Array(rows.length+1);p[0]=0;rows.forEach((r,i)=>{d[i]=r[0];p[i+1]=p[i]+r[1];});idx.set(k,{d,p});});
+  _spIdx={ref:txns,m:idx};_spKey=key;return _spIdx;
+}
+function ffSpendBetween(cat,sub,from,to){
+  const e=ffSpendIndex().m.get(cat+"\u0001"+(sub?sub:"*"));if(!e)return 0;
+  const lb=(x,strict)=>{let lo=0,hi=e.d.length;while(lo<hi){const mid=(lo+hi)>>1;if(strict?e.d[mid]<=x:e.d[mid]<x)lo=mid+1;else hi=mid;}return lo;};
+  return e.p[lb(to,true)]-e.p[lb(from,false)];
+}
+function getSpent(mode,date,catName,subName){const range=getRangeFor(mode,date);return FinanceCore.round(ffSpendBetween(catName,subName,range.startStr,range.endStr)+ffsBudgetForeignSpent(catName,subName,range.startStr,range.endStr));}
 function getF(){const range=getRangeFor(pMode,pDate);return txns.filter(t=>{if(!ffxHist.allTime&&(t.date<range.startStr||t.date>range.endStr))return false;if(fType!=="all"&&t.type!==fType)return false;if(fCat!=="all"&&t.category!==fCat)return false;if(fAcc!=="all"){const touches=t.type==="transfer"?(t.fromAccountId===fAcc||t.toAccountId===fAcc):t.accountId===fAcc;if(!touches)return false;}if(search){const s=search.toLowerCase();const inTags=(t.tags||[]).some(tag=>tag.toLowerCase().includes(s));if(!inTags&&!(t.description||"").toLowerCase().includes(s)&&!(t.bankNote||"").toLowerCase().includes(s)&&!(t.category||"").toLowerCase().includes(s)&&!(t.subcategory||"").toLowerCase().includes(s))return false;}return ffxHistMatch(t);});}
 // Tags/labels: orthogonal to category — e.g. "work travel", "tax deductible" — for grouping
 // transactions a single category can't express. Predefined in Settings > Tags (userTags) and
@@ -1350,6 +1389,7 @@ function rProjects(){
 }
 
 function render(){
+  _spIdx=null;_effKey="";
   renderNav();
   if(settingsOpen){renderSettings();return;}
   if(V==="transactions"){const f=getF();const inc=f.filter(t=>t.type==="income").reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);const exp=f.filter(t=>t.type==="expense").reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);rTx(f,inc,exp);$("main").insertAdjacentHTML("afterbegin",financialNoticeHTML());return;}
@@ -1474,7 +1514,7 @@ function catMonthlyTrendData(catName,subName,months){
   for(let i=n-1;i>=0;i--){
     let m=anchor.getMonth()-i,y=anchor.getFullYear();
     while(m<0){m+=12;y--;}
-    const val=txns.filter(t=>{const d=new Date(t.date);return t.type==="expense"&&t.category===catName&&(!subName||t.subcategory===subName)&&d.getMonth()===m&&d.getFullYear()===y;}).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
+    const ym=y+"-"+String(m+1).padStart(2,"0");const val=txns.filter(t=>t.type==="expense"&&t.category===catName&&(!subName||t.subcategory===subName)&&String(t.date||"").slice(0,7)===ym).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
     arr.push({label:MO[m],val});
   }
   return arr;
@@ -1613,9 +1653,9 @@ function buildInsights(f,inc,exp){
   else if(savRate<20)insights.push({icon:"&#128161;",color:"#f59e0b",text:`Savings rate is ${savRate.toFixed(0)}%. Aim for 20%+ by reducing discretionary spending.`});
   else insights.push({icon:"&#127881;",color:"#22c55e",text:`Great job! You saved ${savRate.toFixed(0)}% of your income this period.`});
   const catMap={};f.filter(t=>t.type==="expense").forEach(t=>{catMap[t.category]=FinanceCore.round((catMap[t.category]||0)+primaryAmount(t));});const top=Object.entries(catMap).sort((a,b)=>b[1]-a[1])[0];
-  if(top&&exp>0)insights.push({icon:"&#128269;",color:"#3b82f6",text:`${top[0]} is your biggest expense at ${(top[1]/exp*100).toFixed(0)}% of total spend (${fmt(top[1])}).`});
+  if(top&&exp>0)insights.push({icon:"&#128269;",color:"#3b82f6",text:`${esc(top[0])} is your biggest expense at ${(top[1]/exp*100).toFixed(0)}% of total spend (${fmt(top[1])}).`});
   const overBuds=budgets.filter(b=>budgetBaseLimit(b)>0&&budgetSpent(b,b.period||"month",pDate)>budgetEffLimit(b,b.period||"month",pDate));
-  if(overBuds.length)insights.push({icon:"&#9888;",color:"#ef4444",text:`Over budget in ${overBuds.length} categor${overBuds.length>1?"ies":"y"}: ${overBuds.map(b=>b.cat).join(", ")}.`});
+  if(overBuds.length)insights.push({icon:"&#9888;",color:"#ef4444",text:`Over budget in ${overBuds.length} categor${overBuds.length>1?"ies":"y"}: ${overBuds.map(b=>esc(b.cat)).join(", ")}.`});
   const prevRange=ffxPrevRange(pMode,pDate)||{startStr:"9999-12-31",endStr:"0000-01-01"};
   const prevExp=txns.filter(t=>t.type==="expense"&&t.date>=prevRange.startStr&&t.date<=prevRange.endStr).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
   if(prevExp>0&&exp>0){
@@ -1786,7 +1826,7 @@ function addToGoal(id){
   const g=goals.find(x=>x.id===id);if(!g)return;
   const amt=parseAmount($(`goalAdd_${id}`)?.value);
   if(!amt)return alert("Enter an amount");
-  g.saved+=amt;save();render();
+  g.saved=FinanceCore.round(g.saved+amt);save();render();
   showToast("💰 Added "+fmt(amt)+" to "+g.name,"green");
   if(g.saved>=g.target)showToast("🎉 Goal reached: "+g.name+"!","green");
 }
@@ -2271,9 +2311,12 @@ function syncUpcomingBills(){
 // MainActivity.syncWidgetData). The widget can't run this WebView in the background, so it can
 // only ever show "as of the last time the app was open" — this keeps that as fresh as possible
 // by re-syncing on every save().
-function syncWidgetData(){syncWidgetDataUnmasked(syncWidgetDataRaw);}
+let _widgetTimer=null;
+function syncWidgetData(){clearTimeout(_widgetTimer);_widgetTimer=null;syncWidgetDataUnmasked(syncWidgetDataRaw);}
+function syncWidgetDataSoon(){clearTimeout(_widgetTimer);_widgetTimer=setTimeout(syncWidgetData,900);}
 function syncWidgetDataRaw(){
   if(!(window.Android&&window.Android.syncWidgetData))return;
+  if(pinHash||biometricEnabled){try{window.Android.syncWidgetData(JSON.stringify({balance:"Locked",budget:"Open FinanceFlow to view",income:"",expense:"",locked:true}));}catch(e){}return;}
   try{
     const tb=accounts.reduce((s,a)=>{const eq=acctPrimaryEquiv(a);return eq===null?s:s+eq;},0);
     const now=new Date();
@@ -2291,7 +2334,8 @@ function syncWidgetDataRaw(){
       if(rw&&rw.days!==null)out.runway="Runway "+(rw.days>999?"999+":rw.days)+" days";}catch(e){}
     out.budgets=activeBudgets.map(x=>{const sp=budgetSpent(x.b,x.bp,now);return{n:x.b.cat,pct:x.effLimit>0?Math.round(sp/x.effLimit*100):0,t:fmtK(sp)+" / "+fmtK(x.effLimit)};}).sort((a,b)=>b.pct-a.pct).slice(0,4);
     out.accounts=accounts.slice(0,4).map(a=>{const eq=acctPrimaryEquiv(a);return{n:a.name,b:eq===null?"—":fmtK(eq)};});
-    out.recent=txns.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id))).slice(0,6).map(t=>({n:t.description||t.category||"Entry",c:t.category||"",d:String(t.date||"").slice(5),a:(t.type==="income"?"+":"-")+fmtK(primaryAmount(t)),i:t.type==="income"}));
+    const top=[];for(const t of txns){top.push(t);if(top.length>12){top.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));top.length=6;}}top.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));
+    out.recent=top.slice(0,6).map(t=>({n:t.description||t.category||"Entry",c:t.category||"",d:String(t.date||"").slice(5),a:(t.type==="income"?"+":"-")+fmtK(primaryAmount(t)),i:t.type==="income"}));
     window.Android.syncWidgetData(JSON.stringify(out).replace(/\u2060/g,""));
   }catch(e){}
 }
@@ -2816,6 +2860,10 @@ function backupData(){return {
 // ── DATA ACTIONS ──
 function resetAll(){if(confirm("Clear ALL data and start fresh?")){["ffd_tx","ffd_bd","ffd_acc","ffd_projects","ffd_commitments","ffd_ec","ffd_ic","ffd_pro","ffd_rec","ffd_bio","ffd_hidecats","ffd_bankalerts","ffd_homelayout","ffd_catorder","ffd_goals","ffd_pin","ffd_reminders","ffd_onboard","ffd_usertags","ffd_homecards","ffd_hiddensections"].forEach(k=>appStorage.removeItem(k));txns=[];budgets=[];projects=[];commitments=[];importRules=[];accounts=[{id:"cash",name:"Cash",type:"cash",color:"#22c55e",currency:currency.code}];userEC={};userIC={};profile={name:""};recurring=[];scheduledPayments=[];importHistory=[];biometricEnabled=false;hiddenDefaultCats={expense:[],income:[]};bankAlertsEnabled=false;homeLayout=DEFAULT_HOME_LAYOUT.slice();showBalanceHome=true;showAccountsHome=true;showNetworthChartHome=false;hiddenHomeSections=["trend"];catOrder={expense:[],income:[]};goals=[];userTags=[];pinHash="";pinLockActive=false;remindersEnabled=false;onboardComplete=false;onboardStep=0;notifications=[];ffx=ffxFresh();closeTools();appStorage.removeItem("ffd_aikey");appStorage.removeItem("ffd_lastbackup");updateNotifBadge();if(window.Android&&window.Android.cancelReminders)window.Android.cancelReminders();save();closeSettings();}}
 function validateBackupData(d){
+  if(typeof ffRepairBackup==='function')d=ffRepairBackup(d);
+  if(typeof ffSafeDeep==='function'){d=ffSafeDeep(d);
+  if(d&&Array.isArray(d.accounts))d.accounts.forEach(a=>{if(a&&typeof a==='object'&&a.color!==undefined)a.color=ffSafeColor(a.color);});
+  if(d&&Array.isArray(d.goals))d.goals.forEach(g=>{if(g&&typeof g==='object'&&g.color!==undefined)g.color=ffSafeColor(g.color,'#22c55e');});}
   const fail=m=>{throw new Error(m);},obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
   if(!obj(d)||!Array.isArray(d.txns)||!Array.isArray(d.accounts)||!d.accounts.length)fail('Not a FinanceFlow backup: transactions and accounts are required.');
   if(d.version!==undefined&&(!Number.isInteger(d.version)||d.version<1||d.version>4))fail('Unsupported backup version.');
@@ -2859,10 +2907,11 @@ function validateBackupData(d){
   return d;
 }
 function applyBackupData(d){
-  ffx=ffxNormalize(d.tools);
+  const keepSpaces=(ffx&&ffx.spaces)||[],keepForeign=(ffx&&ffx.foreign)||{};
+  ffx=ffxNormalize(d.tools);if(!(ffx.spaces||[]).length){ffx.spaces=keepSpaces;ffx.foreign=keepForeign;}
   importRules=Array.isArray(d.importRules)?d.importRules:[];
   txns=d.txns||[];
-  budgets=d.budgets||[];budgets.forEach(b=>{if(!b.period)b.period="month";});
+  budgets=d.budgets||[];budgets.forEach(b=>{if(!Array.isArray(b.subs))b.subs=[];if(!b.period)b.period="month";});
   projects=Array.isArray(d.projects)?d.projects:projects;commitments=Array.isArray(d.commitments)?d.commitments:commitments;
   accounts=d.accounts||[{id:"cash",name:"Cash",type:"cash",color:"#22c55e"}];
   userEC=d.userEC||{};userIC=d.userIC||{};profile=d.profile||{};recurring=d.recurring||[];importHistory=Array.isArray(d.importHistory)?d.importHistory:[];scheduledPayments=Array.isArray(d.scheduledPayments)?d.scheduledPayments:[];
@@ -3054,7 +3103,7 @@ function eSetType(t){
   if(t==="expense"){e.style.cssText="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red)";i.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
   else{i.style.cssText="border:1px solid var(--green);background:rgba(34,197,94,.1);color:var(--green)";e.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
 }
-function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();save();showModal("close");render();}
+function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else if(!t.funding)delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();save();showModal("close");render();}
 // Convert between income/expense and transfer while editing, without losing date/amount/description
 function convertToTransfer(id){
   const t=txns.find(x=>x.id===id);if(!t)return;
@@ -3214,7 +3263,40 @@ function saveTransfer(id){
   save();showModal("close");render();
 }
 
-function parseCSV(text){return StatementImport.parse(text);}
+// Data that arrives from outside (backups, CSV/statement files, family files, shared spaces, the
+// Wi-Fi editor) is made inert before it is stored: quotes become typographic quotes, angle brackets
+// and backticks are swapped for look-alikes, and "&#..." / "&name;" entity tricks are broken.
+// It is deterministic, so names that refer to each other (categories, ids) still match.
+// Older builds could write things the validator rejects (budgets without subs, string amounts,
+// amounts with more than 2 decimals, links to projects that no longer exist). Fix those quietly
+// instead of refusing the whole backup; genuinely broken data still fails validation.
+function ffRepairBackup(d){
+  if(!d||typeof d!=="object"||Array.isArray(d))return d;
+  const R=v=>{const n=typeof v==="string"&&v.trim()!==""?Number(v.replace(/,/g,"")):v;return typeof n==="number"&&Number.isFinite(n)?Math.round(n*100)/100:v;};
+  (d.budgets||[]).forEach(b=>{if(b&&typeof b==="object"){if(!Array.isArray(b.subs))b.subs=[];if(b.limit===undefined||b.limit===null||b.limit==="")b.limit=0;b.limit=R(b.limit);b.subs.forEach(x=>{if(x&&typeof x==="object")x.limit=R(x.limit||0);});}});
+  const projectIds=new Set((d.projects||[]).filter(p=>p&&typeof p.id==="string").map(p=>p.id));
+  for(const list of ["txns","recurring","scheduledPayments"])(d[list]||[]).forEach(t=>{
+    if(!t||typeof t!=="object")return;
+    if(t.amount!==undefined)t.amount=R(t.amount);
+    if(t.receivedAmount!==undefined)t.receivedAmount=R(t.receivedAmount);
+    if(t.type==="transfer"&&Number(t.amount)>0&&Number(t.receivedAmount)>0&&t.exchangeRate!==undefined&&Math.round(t.amount*t.exchangeRate*100)/100!==t.receivedAmount)t.exchangeRate=t.receivedAmount/t.amount;
+    if(list==="txns"&&t.projectId&&!projectIds.has(t.projectId))delete t.projectId;
+  });
+  return d;
+}
+function ffSafeStr(v){
+  if(typeof v!=="string"||v.startsWith("data:"))return v;
+  return v.replace(/'/g,"\u2019").replace(/"/g,"\u201D").replace(/</g,"\u2039").replace(/>/g,"\u203A").replace(/`/g,"\u02BC").replace(/&(?=#|[a-zA-Z]{2,10};)/g,"&\u200B");
+}
+function ffSafeDeep(v,depth){
+  depth=depth||0;if(depth>12)return v;
+  if(typeof v==="string")return ffSafeStr(v);
+  if(Array.isArray(v))return v.map(x=>ffSafeDeep(x,depth+1));
+  if(v&&typeof v==="object"){const o={};for(const k of Object.keys(v))Object.defineProperty(o,ffSafeStr(k),{value:ffSafeDeep(v[k],depth+1),enumerable:true,writable:true,configurable:true});return o;}
+  return v;
+}
+const ffSafeColor=(c,d)=>typeof c==="string"&&/^#[0-9a-fA-F]{3,8}$/.test(c)?c:(d||"#3b82f6");
+function parseCSV(text){return ffSafeDeep(StatementImport.parse(text));}
 function statementDate(value){
   let v=String(value||'').trim();
   if(statementReview?.dateOrder==='mdy'){
@@ -3349,7 +3431,7 @@ async function handleFile(file){
 window.onStatementDecoded=function(token,json){
   if(token!==statementLoadToken||!$('uPrev'))return;
   try{const data=JSON.parse(json);if(data.error)throw Error(data.error);if(!Array.isArray(data.sheets)||!data.sheets.length)throw Error('No readable sheets');
-    window._statementSheets=data.sheets;window._statementWarning=data.warning||'';selectStatementSheet(0);
+    window._statementSheets=ffSafeDeep(data.sheets);window._statementWarning=data.warning||'';selectStatementSheet(0);
   }catch(e){$('uMsg').textContent=e.message;}
 };
 function selectStatementSheet(index){

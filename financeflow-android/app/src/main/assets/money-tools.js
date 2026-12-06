@@ -1044,7 +1044,7 @@ function ffxValidTx(t){
 }
 function lanApply(bodyStr){
   if(pinLockActive)return JSON.stringify({ok:false,error:"FinanceFlow is locked on the phone. Unlock it first."});
-  let ops;try{ops=JSON.parse(bodyStr).ops;}catch(e){return JSON.stringify({ok:false,error:"Bad request"});}
+  let ops;try{ops=ffSafeDeep(JSON.parse(bodyStr).ops);}catch(e){return JSON.stringify({ok:false,error:"Bad request"});}
   if(!Array.isArray(ops)||ops.length>5000)return JSON.stringify({ok:false,error:"Bad request"});
   const FIELDS=["date","description","type","category","subcategory","accountId","amount"],errors=[],plan=[];
   ops.forEach((o,i)=>{
@@ -1294,7 +1294,7 @@ function importFamilyUpdate(){
   inp.value="";inp.click();
 }
 function ffxMergeFamily(raw){
-  let p;try{p=JSON.parse(raw);}catch(e){return alert("That isn't a FinanceFlow family file.");}
+  let p;try{p=ffSafeDeep(JSON.parse(raw));}catch(e){return alert("That isn't a FinanceFlow family file.");}
   if(!p||p.format!=="financeflow-family"||!Array.isArray(p.txns)||!Array.isArray(p.accounts))return alert("That isn't a FinanceFlow family file.");
   if(p.device&&p.device===ffx.deviceId)return alert("This file came from this phone.");
   const accIds=new Set(accounts.map(a=>a.id)),newAccs=p.accounts.filter(a=>a&&typeof a.id==="string"&&typeof a.name==="string"&&!accIds.has(a.id));
@@ -1303,11 +1303,16 @@ function ffxMergeFamily(raw){
   const incoming=p.txns.filter(ok),bad=p.txns.length-incoming.length;
   const adds=[],changes=[];
   incoming.forEach(t=>{const cur=txns.find(x=>x.id===t.id);if(!cur)adds.push(t);else{const keys=["date","amount","type","category","subcategory","accountId","description","fromAccountId","toAccountId","receivedAmount"];if(keys.some(k=>String(cur[k]??"")!==String(t[k]??"")))changes.push([cur,t]);}});
-  const dels=(p.deletes||[]).map(d=>txns.find(x=>x.id===d.id)).filter(Boolean);
+  const sharedAcc=new Set(accounts.filter(a=>a.shared).map(a=>a.id).concat(newAccs.map(a=>a.id)));
+  const onShared=t=>t.type==="transfer"?(sharedAcc.has(t.fromAccountId)||sharedAcc.has(t.toAccountId)):sharedAcc.has(t.accountId);
+  const projIds=new Set(projects.map(x=>x.id));
+  incoming.forEach(t=>{t.amount=Math.round(Number(t.amount)*100)/100;if(t.receivedAmount!==undefined)t.receivedAmount=Math.round(Number(t.receivedAmount)*100)/100;if(t.projectId&&!projIds.has(t.projectId))delete t.projectId;});
+  for(let i=changes.length-1;i>=0;i--)if(!onShared(changes[i][0]))changes.splice(i,1);
+  const dels=(p.deletes||[]).map(d=>txns.find(x=>x.id===d.id)).filter(t=>t&&onShared(t));
   if(!adds.length&&!changes.length&&!dels.length&&!newAccs.length)return showToast("You're already up to date with "+(p.from||"them"),"green");
   if(!confirm(`Update from ${p.from||"family"} (${new Date(p.sentAt).toLocaleDateString()}):\n\n• ${adds.length} new\n• ${changes.length} changed (their version is kept)\n• ${dels.length} deleted\n${newAccs.length?`• ${newAccs.length} new shared account${newAccs.length>1?"s":""}\n`:""}${bad?`• ${bad} skipped (invalid)\n`:""}\nApply?`))return;
   const before={txns:JSON.parse(JSON.stringify(txns)),accounts:JSON.parse(JSON.stringify(accounts))};
-  newAccs.forEach(a=>accounts.push({id:a.id,name:a.name,type:a.type||"bank",color:a.color||"#6366f1",currency:a.currency||currency.code,shared:true}));
+  newAccs.forEach(a=>accounts.push({id:a.id,name:a.name,type:a.type||"bank",color:ffSafeColor(a.color,"#6366f1"),currency:a.currency||currency.code,shared:true}));
   adds.forEach(t=>txns.push({...t,sharedFrom:p.from||""}));
   changes.forEach(([cur,t])=>Object.assign(cur,t,{sharedFrom:p.from||""}));
   dels.forEach(t=>txns.splice(txns.indexOf(t),1));
@@ -2041,14 +2046,15 @@ function ffxImportMap(header){
   return m;
 }
 function ffxImportPlan(rows,opts){
+  rows=ffSafeDeep(rows);
   const map=ffxImportMap(rows[0]),body=rows.slice(1);
   if(map.date<0||map.amount<0)return{error:"Couldn't find Date and Amount columns in that file."};
   // date order
   let order=opts.order;if(!order){let a12=false,b12=false;body.slice(0,2000).forEach(r=>{const m=String(r[map.date]||"").match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.]\d{2,4}/);if(m){if(+m[1]>12)a12=true;if(+m[2]>12)b12=true;}});order=a12?"dmy":b12?"mdy":"dmy";opts.ambiguous=!a12&&!b12&&body.some(r=>/^\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}/.test(String(r[map.date]||"")));opts.order=order;}
   const EC=getEC(),IC=getIC(),ci=(o,n)=>Object.keys(o).find(k=>k.toLowerCase()===String(n).toLowerCase());
   const items=[],skip={transfer:0,invalid:0,dup:0},newAcc=new Set(),newCat=new Set(),accIdx=new Map(accounts.map(a=>[a.name.trim().toLowerCase(),a]));
-  const exist=new Set(txns.map(t=>[t.date,t.accountId,t.type,Number(t.amount).toFixed(2),(t.description||"").toLowerCase()].join("|")));
-  const seen=new Set();let min="9999",max="0000";
+  const exist=new Map();txns.forEach(t=>{const k=[t.date,t.accountId,t.type,Number(t.amount).toFixed(2),(t.description||"").toLowerCase()].join("|");exist.set(k,(exist.get(k)||0)+1);});
+  const seen=new Map();let min="9999",max="0000";
   body.forEach(r=>{
     const date=ffxParseDate(r[map.date],order),raw=ffxParseNum(r[map.amount]);
     if(!date||!Number.isFinite(raw)||raw===0){skip.invalid++;return;}
@@ -2064,7 +2070,7 @@ function ffxImportPlan(rows,opts){
     if(!canon)canon=ci(cats,"Other")||Object.keys(cats)[0];
     const desc=[map.note>=0?String(r[map.note]||"").trim():"",map.desc>=0?String(r[map.desc]||"").trim():""].filter(Boolean).join(" — ").slice(0,120);
     const key=[date,(acc?acc.id:"new:"+accName0.toLowerCase()),type,amount.toFixed(2),desc.toLowerCase()].join("|");
-    if(exist.has(key)||seen.has(key)){skip.dup++;return;}seen.add(key);
+    const nth=(seen.get(key)||0)+1;seen.set(key,nth);if(nth<=(exist.get(key)||0)){skip.dup++;return;}
     if(date<min)min=date;if(date>max)max=date;
     items.push({date,amount,type,accName:accName0,accId:acc?acc.id:null,category:canon,sub,desc});
   });

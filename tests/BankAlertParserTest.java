@@ -21,6 +21,16 @@ public final class BankAlertParserTest {
         r=BankAlertParser.parse("€50 debited for purchase");check(r!=null&&r.currency.equals("EUR"),"EUR alert");
         r=BankAlertParser.parse("GBP25 debited from account");check(r!=null&&r.currency.equals("GBP"),"GBP alert");
         check(BankAlertParser.parse("USD100 credited and NGN150000 debited") == null,"mixed-currency notification needs manual review");
-        System.out.println("Bank-alert parser: 14 checks passed.");
+        // Nigerian formats seen in the audit
+        r=BankAlertParser.parse("Your account has been debited with NGN5,000.00.");check(r!=null&&r.amount==5000&&r.type.equals("expense"),"amount before a full stop");
+        r=BankAlertParser.parse("Acct: 012****345, Amt: NGN5,000.00, Cr, Desc: TRF FROM ADA, Bal: NGN20,000.00");check(r!=null&&r.amount==5000&&r.type.equals("income"),"comma-separated fields with Cr");
+        r=BankAlertParser.parse("Debit Alert Acct:0123 Amt:N5,000.00 Bal:N10,000.00");check(r!=null&&r.amount==5000&&r.currency.equals("NGN")&&r.type.equals("expense"),"bare N currency");
+        r=BankAlertParser.parse("5,000.00 NGN was debited from your account");check(r!=null&&r.amount==5000&&r.type.equals("expense"),"currency after amount");
+        r=BankAlertParser.parse("Dr NGN5,000.00 Acct 0123 Bal NGN1,000.00");check(r!=null&&r.type.equals("expense"),"Dr marker");
+        r=BankAlertParser.parse("You received NGN 2,500.00 from JOHN DOE into account 0123");check(r!=null&&r.amount==2500&&r.type.equals("income"),"you received");
+        check(BankAlertParser.parse("Get a loan of up to NGN500,000 credited to your account in minutes")==null,"loan advert ignored");
+        check(BankAlertParser.parse("Transfer NGN1,000 and win NGN100,000 this week")==null,"promo ignored");
+        r=BankAlertParser.parse("Your loan of NGN50,000 has been credited to your account. Bal: NGN60,000");check(r!=null&&r.amount==50000&&r.type.equals("income"),"real loan disbursement kept");
+        System.out.println("Bank-alert parser: 23 checks passed.");
     }
 }

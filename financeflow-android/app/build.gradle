@@ -37,6 +37,9 @@ android {
 
     signingConfigs {
         release {
+            // ORIGINAL key — publicly known since it was committed here. CI re-signs every
+            // release with the new key via v3 rotation (see build-apk.yml); this one only
+            // vouches for the new key. Kept so updates install over existing installs.
             // Fixed keystore checked into the repo so every CI build (fresh runner each
             // time) signs with the same key. Without this, AGP falls back to an
             // auto-generated debug.keystore that differs per machine/run, so installing a
