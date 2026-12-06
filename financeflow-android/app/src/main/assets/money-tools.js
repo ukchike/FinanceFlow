@@ -673,7 +673,7 @@ function ffxPulseHTML(){
       <div class="ffx-left ${pace.left<0?"bad":pace.ahead?"warn":"good"}">${fmt(Math.abs(pace.left))}</div>
       <div class="fz11 muted">${pace.left>0?`<b class="${pace.ahead?"warn":"green"}">${fmtK(pace.perDay)}/day</b> for ${pace.daysLeft} day${pace.daysLeft===1?"":"s"} · `:""}${pace.ahead?ffxLine("ahead"):ffxLine("onpace")}</div></div>
       <button class="ffx-pulse-btn" onclick="openTool('forecast')" aria-label="Open forecast">📈</button></div>
-    ${ffxPacingSVG(pace)}<div class="flex-b fz9 muted"><span>${fmtK(pace.spent)} spent of ${fmtK(pace.limit)} ${pace.src==="budget"?"monthly budgets":"(last month's spending)"}</span><span>Runway <b class="${tone==="bad"?"red":tone==="warn"?"warn":""}">${days===null?"—":days>999?"999+":days} days</b></span></div>`
+    ${ffxPacingSVG(pace)}<div class="flex-b fz9 muted"><span>${fmtK(pace.spent)} spent of ${fmtK(pace.limit)} ${pace.src==="budget"?"monthly budgets":"(last month's spending)"}</span><span>${rw.bal<=0?`<b class="red">Balance below zero</b>`:`Money lasts <b class="${tone==="bad"?"red":tone==="warn"?"warn":""}">${days===null?"—":days>999?"999+":days} days</b> at your usual spend`}</span></div>`
     :`<div class="flex-b"><div><div class="ffx-eyebrow">${T("Money runway")}</div><div class="ffx-runway ${tone}">${days===null?"—":days>999?"999+":days}<span> day${days===1?"":"s"}</span></div><div class="fz10 muted">${days===null?"Record some spending to see how long your money lasts":"Your balance at your usual "+fmtK(rw.avg)+"/day spending"}</div></div>
     <button class="ffx-pulse-btn" onclick="openTool('forecast')" aria-label="Open forecast">📈</button></div>`;
   window._ffxPulseData={chips,rev};
@@ -1334,17 +1334,25 @@ FFX_RENDER.scan=()=>`<div class="ffx-hero"><div class="fz11 muted">Read on this 
 
 // ════════════════ Tab upgrades: Stats, History, Projects, Settings ════════════════
 // ── Stats ──
+// While a period is still running, compare it with the same number of days of the previous one
+// (1–6 Dec vs 1–6 Nov), not with the whole previous period.
+function ffxLikeForLike(r,p){
+  if(!p)return p;const today=ffxToday();
+  if(!(today>=r.startStr&&today<=r.endStr))return p;
+  const days=ffxDaysBetween(r.startStr,today),end=ffxAddDays(p.startStr,days);
+  return Object.assign({},p,{endStr:end<p.endStr?end:p.endStr,partial:true});
+}
 function ffxStatsData(type,mode,date){
-  const r=getRangeFor(mode,date),p=ffxPrevRange(mode,date);
+  const r=getRangeFor(mode,date),p=ffxLikeForLike(r,ffxPrevRange(mode,date));
   const list=txns.filter(t=>t.type===type&&t.date>=r.startStr&&t.date<=r.endStr);
   const prev=p?txns.filter(t=>t.type===type&&t.date>=p.startStr&&t.date<=p.endStr):[];
   const sum=l=>l.reduce((s,t)=>s+ffxPA(t),0),today=ffxToday(),endCap=r.endStr<today?r.endStr:today;
-  return{r,list,count:list.length,total:sum(list),prevTotal:sum(prev),hasPrev:!!p,days:Math.max(1,ffxDaysBetween(r.startStr,endCap)+1)};
+  return{r,list,count:list.length,total:sum(list),prevTotal:sum(prev),hasPrev:!!p,partial:!!(p&&p.partial),days:Math.max(1,ffxDaysBetween(r.startStr,endCap)+1)};
 }
 function ffxStatsSummaryHTML(type){
   const d=ffxStatsData(type,pMode,pDate);if(!d.count&&!d.prevTotal)return"";
   const chg=d.prevTotal>0?(d.total-d.prevTotal)/d.prevTotal*100:null,good=type==="income"?chg>=0:chg<=0;
-  const label={week:"last week",month:"last month",quarter:"last quarter",year:"last year",custom:"prior range"}[pMode]||"before";
+  const label=({week:"last week",month:"last month",quarter:"last quarter",year:"last year",custom:"prior range"}[pMode]||"before")+(d.partial?" (same days)":"");
   return`<div class="ffx-ssum"><div><span>Per day</span><b>${fmtK(d.total/d.days)}</b></div><div style="${d.hasPrev?"":"display:none"}"><span>vs ${label}</span><b class="${chg===null?"":good?"green":"red"}">${chg===null?"—":(chg>=0?"▲ ":"▼ ")+Math.abs(chg).toFixed(0)+"%"}</b></div><div><span>Entries</span><b>${d.count}</b></div></div>`;
 }
 function ffxViewCat(cat,type){fCat=cat;fType=type;fAcc="all";search="";ffxHist.flag="";ffxHist.min="";ffxHist.max="";goTo("transactions");}

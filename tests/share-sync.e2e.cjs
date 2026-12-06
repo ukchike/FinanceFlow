@@ -83,12 +83,17 @@ const SYNC=process.env.SYNC_URL||'http://127.0.0.1:8787';
     await A.evaluate(()=>ffsCreate('budget','bg1'));
     await A.evaluate(()=>ffsMakeInvite(ffsSpaces().find(s=>s.kind==='budget').id,'editor'));const bcode=await A.evaluate(()=>ffsUI.invite.code);
     await B.evaluate(()=>{ffx.spaces=[];save();});
+    await B.evaluate(m=>{accounts=[{id:'cash',name:'Cash',type:'cash',currency:currency.code}];txns.push({id:'old-g',date:m+'-02',description:'Old rice',amount:999,type:'expense',category:'Groceries',accountId:'cash'});save();},await A.evaluate(()=>getRangeFor('month',new Date('2026-11-15')).startStr.slice(0,7)));
     await B.evaluate(c=>ffsJoin(c),bcode);
     assert.equal(await B.evaluate(()=>budgets.some(b=>b.cat==='Groceries'&&b.limit===500)),true,'budget created on Ben');
     const month=await A.evaluate(()=>getRangeFor('month',new Date('2026-11-15')).startStr.slice(0,7));
     await B.evaluate(m=>{accounts=[{id:'cash',name:'Cash',type:'cash',currency:currency.code}];txns.push({id:'bg-t',date:m+'-10',description:'Rice',amount:120,type:'expense',category:'Groceries',accountId:'cash'});save();},month);
     await B.evaluate(()=>ffsSyncAll(false));await A.evaluate(()=>ffsSyncAll(false));
-    assert.equal(await A.evaluate(m=>getSpent('month',new Date(m+'-15T12:00:00'),'Groceries'),month),120,"Ada's budget counts Ben's grocery spend");
+    assert.equal(await A.evaluate(m=>getSpent('month',new Date(m+'-15T12:00:00'),'Groceries'),month),120,"Ada's budget counts Ben's new grocery spend but not his entries from before joining");
+    await B.evaluate(m=>{accounts.push({id:'usd',name:'Dollar card',type:'bank',currency:'USD'});txns.push({id:'usd-t',date:m+'-11',description:'Lunch abroad',amount:50,type:'expense',category:'Groceries',accountId:'usd'});save();},month);
+    await B.evaluate(()=>ffsSyncAll(false));await A.evaluate(()=>ffsSyncAll(false));
+    assert.equal(await A.evaluate(m=>getSpent('month',new Date(m+'-15T12:00:00'),'Groceries'),month),120,'entries in another currency are not added at face value');
+    assert.equal(await A.evaluate(()=>ffsOtherCurrency(ffsSpaces().find(s=>s.kind==='budget'))),1,'and are reported');
 
     // UI renders
     await A.evaluate(()=>openTool('share'));assert.ok((await A.locator('#toolsPanel').innerText()).includes('Wedding'));

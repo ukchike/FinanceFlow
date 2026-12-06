@@ -580,6 +580,15 @@ input,select,textarea{font-size:max(16px,1em)}
 .hdr .hp-label{padding:0 1px;font-size:11.5px}
 .hdr .bell-badge{transform:scale(.85);transform-origin:top right}
 @media(max-width:380px){.hdr .tx-count{display:none}}
+/* audit: calmer Home, readable balance sub-line, room for the + button, large-text resilience, focus */
+.stat-row .ff-dup{display:none}
+.stat-row{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+#main::after{content:"";display:block;height:calc(84px + env(safe-area-inset-bottom,0px))}
+.tb-chg,.tb-card .chg,.total-bal-sub{color:rgba(255,255,255,.9)!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.bnav-btn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdr .app-name{font-size:clamp(13px,4.2vw,16px)}
+@media(max-width:340px){.hdr .tx-count{display:none}}
 </style>
 </head>
 <body>
@@ -1298,7 +1307,7 @@ function updateTransferPreview(){
   const fc=from.currency||currency.code,tc=to.currency||currency.code,same=fc===tc;
   $('tfFx').style.display=same?'none':'block';$('tfRateLabel').textContent=`1 ${fc} = entered rate in ${tc}. Record any fee separately as an expense.`;
   try{const values=FinanceCore.transferAmounts(parseAmount($('tfAmt')?.value),same?1:Number($('tfRate')?.value));$('tfReceived').textContent=`Send ${fmtCur(values.amount,fc)} → Receive ${fmtCur(values.receivedAmount,tc)}`;}
-  catch(e){$('tfReceived').textContent=`Sending currency: ${fc} · Receiving currency: ${tc}. Enter amount${same?'':' and conversion rate'}.`;}
+  catch(e){$('tfReceived').textContent=same?'':`Sending ${fc}, receiving ${tc}: enter the amount and the conversion rate.`;}
 }
 function transferValues(){const same=FinanceCore.sameCurrency(window._tfFrom,window._tfTo,accounts,currency.code);return FinanceCore.transferAmounts(parseAmount($('tfAmt')?.value),same?1:Number($('tfRate')?.value));}
 function validEntry(amount,dateStr,accountId){
@@ -1388,6 +1397,13 @@ function rProjects(){
   $("main").innerHTML=`<div class="flex-b mb10"><div><div class="fz16 fw8">Projects</div><div class="fz10 muted">Track budgets, commitments and linked expenses.</div></div><button class="btn btn-p btn-sm" onclick="editingProjectId='new';render()">+ New project</button></div>${form}${ffxProjectSummaryHTML()}<div class="grid2">${cards||`<div class="empty-state" style="grid-column:1/-1"><div class="empty-ic">&#128188;</div><div class="fz14 fw7 mb4">No projects yet</div><div class="fz11 muted mb12">Group expenses under a project — a renovation, an event, a trip — and track them against its budget.</div><button class="btn btn-p btn-sm" onclick="editingProjectId='new';render()">+ Create a project</button></div>`}</div>${detail}`;
 }
 
+const FF_ICON_NAMES={"✕":"Close","&#10005;":"Close","×":"Close","🗑":"Delete","🗑️":"Delete","🧮":"Calculator","📋":"Duplicate","✎":"Edit","✏️":"Edit","↑":"Move up","↓":"Move down","◀":"Previous","▶":"Next","🔍":"Details","📷":"Scan receipt","📈":"Forecast","🔄":"Sync"};
+function ffA11yPass(root){
+  try{(root||document).querySelectorAll("[onclick]:not(button):not(a):not(input):not(select):not(label):not([role])").forEach(el=>{el.setAttribute("role","button");if(!el.hasAttribute("tabindex"))el.tabIndex=0;});
+    (root||document).querySelectorAll("button:not([aria-label])").forEach(b=>{const t=(b.textContent||"").trim();if(t&&t.length<=3&&!/[A-Za-z0-9]/.test(t)){const n=b.getAttribute("title")||FF_ICON_NAMES[t];if(n)b.setAttribute("aria-label",n);}});}catch(e){}
+}
+if(typeof document!=="undefined"&&document.addEventListener)document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target&&e.target.getAttribute&&e.target.getAttribute("role")==="button"&&e.target.tagName!=="BUTTON"){e.preventDefault();e.target.click();}});
+try{if(typeof MutationObserver!=="undefined"&&document.documentElement)new MutationObserver(()=>{clearTimeout(window._a11yT);window._a11yT=setTimeout(()=>ffA11yPass(),60);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 function render(){
   _spIdx=null;_effKey="";
   renderNav();
@@ -1656,11 +1672,11 @@ function buildInsights(f,inc,exp){
   if(top&&exp>0)insights.push({icon:"&#128269;",color:"#3b82f6",text:`${esc(top[0])} is your biggest expense at ${(top[1]/exp*100).toFixed(0)}% of total spend (${fmt(top[1])}).`});
   const overBuds=budgets.filter(b=>budgetBaseLimit(b)>0&&budgetSpent(b,b.period||"month",pDate)>budgetEffLimit(b,b.period||"month",pDate));
   if(overBuds.length)insights.push({icon:"&#9888;",color:"#ef4444",text:`Over budget in ${overBuds.length} categor${overBuds.length>1?"ies":"y"}: ${overBuds.map(b=>esc(b.cat)).join(", ")}.`});
-  const prevRange=ffxPrevRange(pMode,pDate)||{startStr:"9999-12-31",endStr:"0000-01-01"};
+  const prevRange=ffxLikeForLike(getRangeFor(pMode,pDate),ffxPrevRange(pMode,pDate))||{startStr:"9999-12-31",endStr:"0000-01-01"};
   const prevExp=txns.filter(t=>t.type==="expense"&&t.date>=prevRange.startStr&&t.date<=prevRange.endStr).reduce((s,t)=>FinanceCore.round(s+primaryAmount(t)),0);
   if(prevExp>0&&exp>0){
     const diffPct=(exp-prevExp)/prevExp*100;
-    if(Math.abs(diffPct)>=5)insights.push({icon:diffPct>0?"&#128200;":"&#128201;",color:diffPct>0?"#ef4444":"#22c55e",text:`Spending is ${Math.abs(diffPct).toFixed(0)}% ${diffPct>0?"higher":"lower"} than the previous period (${fmt(prevExp)} &#8594; ${fmt(exp)}).`});
+    if(Math.abs(diffPct)>=5)insights.push({icon:diffPct>0?"&#128200;":"&#128201;",color:diffPct>0?"#ef4444":"#22c55e",text:`Spending is ${Math.abs(diffPct).toFixed(0)}% ${diffPct>0?"higher":"lower"} than ${prevRange.partial?"the same days of the previous period":"the previous period"} (${fmt(prevExp)} &#8594; ${fmt(exp)}).`});
   }
   return insights.slice(0,4);
 }
@@ -1726,9 +1742,9 @@ function rDash(f,inc,exp){
       <div class="stat"><div class="stat-label">Income</div><div class="stat-val green">${fmtK(inc)}</div></div>
       <div class="stat"><div class="stat-label">Expenses</div><div class="stat-val red">${fmtK(exp)}</div></div>
       <div class="stat"><div class="stat-label">Net</div><div class="stat-val" style="color:${net>=0?"var(--green)":"var(--red)"}">${fmtK(net)}</div></div>
-      <div class="stat" style="cursor:pointer" onclick="openSettings('accounts')"><div class="stat-label">Balance</div><div class="stat-val accent">${fmtK(tb)}</div></div>
-      <div class="stat"><div class="stat-label">Savings%</div><div class="stat-val" style="color:${savColor}">${savRate.toFixed(0)}%</div></div>
-      <div class="stat"><div class="stat-label">Budgets</div><div class="stat-val">${budgets.length}</div></div>
+      <div class="stat ff-dup" style="cursor:pointer" onclick="openSettings('accounts')"><div class="stat-label">Balance</div><div class="stat-val accent">${fmtK(tb)}</div></div>
+      <div class="stat"><div class="stat-label">Saved</div><div class="stat-val" style="color:${savColor}">${inc>0?(savRate<-100?"Overspent":savRate.toFixed(0)+"%"):"—"}</div></div>
+      <div class="stat ff-dup"><div class="stat-label">Budgets</div><div class="stat-val">${budgets.length}</div></div>
     </div>`,
     chart:`<div class="card"><div class="flex-b mb6"><span class="fz11 fw7">Daily Trend</span><div class="tab-row" style="width:130px"><button class="tab-btn ${homeChartMode==="week"?"active":""}" onclick="setHomeChartMode('week')">Week</button><button class="tab-btn ${homeChartMode==="month"?"active":""}" onclick="setHomeChartMode('month')">Month</button></div></div>${dailyTrendSVG(homeChartMode)}<div class="flex g8 mt6" style="justify-content:center"><span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Income</span><span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Expenses</span></div></div>`,
     trend:`<div class="grid2">
@@ -3005,7 +3021,7 @@ function showModal(type,id){
     <div class="transfer-body"><div style="display:grid;gap:12px">
       <div><span class="edit-label">Date</span><input class="inp" type="date" id="tfDate" value="${t.date}"></div>
       <div><span class="edit-label">Description</span><input class="inp" id="tfDesc" value="${esc(t.description)}" placeholder="e.g. Move to savings"></div>
-      <div><span class="edit-label">Amount (selected account currency)</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="tfAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this);updateTransferPreview()"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('tfAmt')" title="Calculator">&#129518;</button></div></div>
+      <div><span class="edit-label">Amount</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="tfAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this);updateTransferPreview()"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('tfAmt')" title="Calculator">&#129518;</button></div></div>
       <div><span class="edit-label">From Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_tfFrom','tfFromLabel')"><span id="tfFromLabel"></span><span class="muted">&#8250;</span></button></div>
       <div><span class="edit-label">To Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_tfTo','tfToLabel')"><span id="tfToLabel"></span><span class="muted">&#8250;</span></button></div>
     </div>
@@ -3021,7 +3037,7 @@ function showModal(type,id){
     <div class="entry-body" style="display:grid;gap:6px"><div><span class="edit-label">Date</span><input class="inp" type="date" id="eDate" value="${t.date}"></div>
     <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="eDesc" value="${esc(t.description)}" placeholder="${t.bankNote?"Your own description":""}" autocomplete="off" oninput="onDescInput('e')"><div class="suggest-box" id="eDescSuggest"></div></div>${t.bankNote?`<div class="bank-note"><div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text">${esc(t.bankNote)}</div></div>`:""}
 
-    <div><span class="edit-label">Amount (selected account currency)</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="eAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('eAmt')" title="Calculator">&#129518;</button></div></div>
+    <div><span class="edit-label">Amount</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="eAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('eAmt')" title="Calculator">&#129518;</button></div></div>
     <div><span class="edit-label">Category</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openCatPicker('_eType','_eCat','_eSub','eCatLabel')"><span id="eCatLabel"></span><span class="muted">&#8250;</span></button></div>
     <div><span class="edit-label">Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_eAcc','eAccLabel')"><span id="eAccLabel"></span><span class="muted">&#8250;</span></button></div>
     <div><span class="edit-label">Project (optional)</span><select class="inp" id="eProject"><option value="">Personal / unassigned</option>${projects.map(p=>`<option value="${esc(p.id)}" ${p.id===t.projectId?"selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
@@ -3052,7 +3068,7 @@ function showModal(type,id){
       <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="txDesc" placeholder="e.g. Grocery run" autocomplete="off" oninput="onDescInput('tx')"><div class="suggest-box" id="txDescSuggest"></div></div>
 
       ${sm?`<div><div class="flex-b"><span class="edit-label" style="margin:0">Split across categories</span><button type="button" class="btn" style="background:none;border:none;color:var(--accent);font-size:11px;padding:0" onclick="toggleSplitMode()">Use one category instead</button></div><div id="txSplitBox">${splitLinesHTML()}</div></div>`:`
-      <div><span class="edit-label">Amount (selected account currency)</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="txAmt" placeholder="0.00" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('txAmt')" title="Calculator">&#129518;</button></div></div>
+      <div><span class="edit-label">Amount</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="txAmt" placeholder="0.00" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('txAmt')" title="Calculator">&#129518;</button></div></div>
       <div><span class="edit-label">Category</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openCatPicker('_txT','_txCat','_txSub','txCatLabel')"><span id="txCatLabel"></span><span class="muted">&#8250;</span></button></div>
       <div class="tar"><button type="button" class="btn" style="background:none;border:none;color:var(--accent);font-size:11px;padding:0" onclick="toggleSplitMode()">&#8646; Split into multiple categories</button></div>`}
       <div><span class="edit-label">Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_txAcc','txAccLabel')"><span id="txAccLabel"></span><span class="muted">&#8250;</span></button></div>
@@ -3065,6 +3081,7 @@ function showModal(type,id){
     </div>
     <div class="flex g6 entry-footer"><button class="btn btn-g" style="flex:1;justify-content:center;padding:14px;font-size:14px" onclick="addTx(true)">&#128260; Save &amp; New</button><button class="btn btn-p" style="flex:1;justify-content:center;padding:14px;font-size:14px" onclick="addTx(false)">Save</button></div></div></div>`;
     if($("txCatLabel"))$("txCatLabel").textContent=window._txSub?firstCat+" / "+window._txSub:firstCat;
+    ffLastCatApply("expense");
     $("txAccLabel").textContent=accName(window._txAcc);
     ffxEnhanceAddSheet();
   }
@@ -3076,7 +3093,7 @@ function showModal(type,id){
     <div class="transfer-body"><div style="display:grid;gap:12px">
       <div><span class="edit-label">Date</span><input class="inp" type="date" id="tfDate" value="${toLocalISODate(new Date())}"></div>
       <div><span class="edit-label">Description (optional)</span><input class="inp" id="tfDesc" placeholder="e.g. Move to savings"></div>
-      <div><span class="edit-label">Amount (selected account currency)</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="tfAmt" placeholder="0.00" oninput="formatAmountInput(this);updateTransferPreview()"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('tfAmt')" title="Calculator">&#129518;</button></div></div>
+      <div><span class="edit-label">Amount</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="tfAmt" placeholder="0.00" oninput="formatAmountInput(this);updateTransferPreview()"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('tfAmt')" title="Calculator">&#129518;</button></div></div>
       <div><span class="edit-label">From Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_tfFrom','tfFromLabel')"><span id="tfFromLabel"></span><span class="muted">&#8250;</span></button></div>
       <div><span class="edit-label">To Account</span><button type="button" class="inp" style="text-align:left;display:flex;align-items:center;justify-content:space-between" onclick="openAccPicker('_tfTo','tfToLabel')"><span id="tfToLabel"></span><span class="muted">&#8250;</span></button></div>
     </div>
@@ -3130,6 +3147,7 @@ function setTT(t){
   const EC=getEC(),IC=getIC();const cats=t==="income"?IC:EC;const firstCat=Object.keys(cats)[0]||"";
   window._txCat=firstCat;window._txSub=(cats[firstCat]||[])[0]||"";
   const lbl=$("txCatLabel");if(lbl)lbl.textContent=window._txSub?firstCat+" / "+window._txSub:firstCat;
+  ffLastCatApply(t);
   window._txCatManual=false;ffxAutoCatTx();
   const e=$("typeExp"),i=$("typeInc");
   if(t==="expense"){e.style.cssText="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red)";i.style.cssText="border:1px solid var(--border);color:var(--muted)";}
@@ -3204,10 +3222,19 @@ function addSplitTx(keepOpen){
     showToast("✅ Split transaction added ("+fmt(total)+")","green");
   }
 }
+// The add sheet starts on the category you used last (per type) instead of the first in the list.
+function ffLastCatApply(type){
+  let m={};try{m=JSON.parse(appStorage.getItem("ffd_lastcat")||"{}")||{};}catch(e){}
+  const v=m[type];if(!v||!v.c)return;const cats=type==="income"?getIC():getEC();if(!cats[v.c])return;
+  window._txCat=v.c;window._txSub=v.s&&(cats[v.c]||[]).includes(v.s)?v.s:"";
+  const lbl=$("txCatLabel");if(lbl)lbl.textContent=window._txSub?v.c+" / "+window._txSub:v.c;
+}
+function ffLastCatRemember(type,c,s){if(!c||(type!=="expense"&&type!=="income"))return;let m={};try{m=JSON.parse(appStorage.getItem("ffd_lastcat")||"{}")||{};}catch(e){}m[type]={c,s:s||""};try{appStorage.setItem("ffd_lastcat",JSON.stringify(m));}catch(e){}}
 function addTx(keepOpen){
   if(window._txSplitMode)return addSplitTx(keepOpen);
   const a=parseAmount($("txAmt")?.value);if(!a)return alert("Enter an amount");
   if(!validEntry(a,$("txDate").value,window._txAcc))return;
+  ffLastCatRemember(window._txT||"expense",window._txCat,window._txSub);
   const newTx={id:uid(),date:$("txDate").value,description:$("txDesc").value,tags:(window._txTags||[]).slice(),amount:a,type:window._txT||"expense",category:window._txCat,subcategory:window._txSub||"",accountId:window._txAcc,projectId:(window._txT||"expense")==="expense"?$("txProject")?.value||"":"",source:"Manual",receipt:window._txReceipt||null,cleared:!!window._txFromBankAlert};
   if(window._ffxFund&&newTx.type==="income"){newTx.projectId=window._ffxFund;newTx.funding=true;}
   if(!validateBankAlertEntry(newTx))return;

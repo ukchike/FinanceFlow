@@ -45,9 +45,10 @@ function ffsObject(sp){
 }
 function ffsOwnEntries(sp){
   const out={};
-  const since=sp.since||"";
-  if(sp.kind==="project"){txns.forEach(t=>{if(t.date>=since&&t.projectId===sp.localId&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
-  else{const b=budgets.find(x=>x.id===sp.localId);if(b)txns.forEach(t=>{if(t.date>=since&&t.type==="expense"&&t.category===b.cat&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
+  // Entries that already existed when you joined someone else's space stay private (baseline).
+  const excl=sp.baseline?new Set(sp.baseline):null;
+  if(sp.kind==="project"){txns.forEach(t=>{if(!(excl&&excl.has(t.id))&&t.projectId===sp.localId&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
+  else{const b=budgets.find(x=>x.id===sp.localId);if(b)txns.forEach(t=>{if(!(excl&&excl.has(t.id))&&t.type==="expense"&&t.category===b.cat&&!t.private&&!t.foreign&&!t.sharedFrom)out[t.id]=ffsPack(t);});}
   return out;
 }
 const ffsPack=t=>({d:t.date,a:Number(t.amount)||0,ty:t.type,c:t.category||"",sc:t.subcategory||"",ds:t.description||"",f:t.funding?1:0,cur:(accounts.find(a=>a.id===t.accountId)||{}).currency||currency.code});
@@ -122,7 +123,7 @@ async function ffsJoin(text){
   let localId=null;
   const existing=kind==="project"?projects.find(p=>p.name.trim().toLowerCase()===name.trim().toLowerCase()):budgets.find(b=>b.cat.trim().toLowerCase()===name.trim().toLowerCase());
   if(existing&&confirm("You already have a "+kind+" called “"+name+"”.\n\nOK = merge it with the shared one (your existing entries become shared too).\nCancel = add the shared one as a separate "+kind+".")){localId=existing.id;}
-  const sp={id:o.g,url:o.u,token:r.token,mid:r.mid,role:r.role,key:o.k,kind,localId:localId||"",since:localId?"":toLocalISODate(new Date()),name,cursor:0,members:[],sent:{},objHash:"",lastSync:0,error:"",pendingCreate:!localId,merged:!!localId};
+  const sp={id:o.g,url:o.u,token:r.token,mid:r.mid,role:r.role,key:o.k,kind,localId:localId||"",needBaseline:!localId,name,cursor:0,members:[],sent:{},objHash:"",lastSync:0,error:"",pendingCreate:!localId,merged:!!localId};
   ffsSpaces().push(sp);ffxSave();
   await ffsSyncSpace(sp);
   ffsUI.openSpace=sp.id;ffsUI.joinText="";openTool("share");
@@ -176,6 +177,7 @@ async function ffsSyncSpace(sp){
     // push local changes
     const items=[],sentNow=Object.assign({},sp.sent);
     if(sp.role==="owner"){const obj=ffsObject(sp);if(obj){const h=ffsHash(obj);if(h!==sp.objHash){items.push({id:"obj",kind:sp.kind,payload:await ffsEnc(sp.key,obj),_h:h});}}}
+    if(sp.needBaseline&&sp.localId){sp.baseline=Object.keys(ffsOwnEntries(sp));sp.needBaseline=false;}
     if(sp.role!=="viewer"&&sp.localId){
       const own=ffsOwnEntries(sp);
       for(const id of Object.keys(own)){const h=ffsHash(own[id]);if(sp.sent[id]!==h)items.push({id,kind:"tx",payload:await ffsEnc(sp.key,own[id]),_h:h});}
