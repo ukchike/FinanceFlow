@@ -74,6 +74,8 @@ public class MainActivity extends AppCompatActivity {
     // them doesn't re-trigger the lock.
     private boolean suppressNextLock = false;
     private boolean awaitingLockCheck = false;
+    private boolean leftForExternal = false;
+    private long pausedAt = 0;
 
     // ── Quick Settings tile / home-screen widget "+ Add" button ──
     // Both launch MainActivity with this intent extra; JS's handleShortcutAction() is invoked
@@ -349,6 +351,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         LanServer.stop();
+        if (webView != null) {
+            try { webView.stopLoading(); webView.removeJavascriptInterface("Android"); webView.destroy(); } catch (Throwable ignored) {}
+        }
         super.onDestroy();
     }
 
@@ -359,11 +364,20 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public boolean aiAvailable() { return ClaudeAssistant.AVAILABLE; }
+        public boolean aiAvailable() { return ClaudeAssistant.AVAILABLE && Build.VERSION.SDK_INT >= 26; }
 
         @JavascriptInterface
         public void aiAsk(String apiKey, String contextJson, String historyJson, String callback) {
-            Thread t = new Thread(() -> jsCallback(callback, ClaudeAssistant.ask(apiKey, contextJson, historyJson)), "ff-ai");
+            Thread t = new Thread(() -> {
+                String out;
+                try {
+                    out = Build.VERSION.SDK_INT >= 26 ? ClaudeAssistant.ask(apiKey, contextJson, historyJson)
+                        : "{\"ok\":false,\"error\":\"The assistant needs Android 8 or newer.\"}";
+                } catch (Throwable e) {
+                    out = "{\"ok\":false,\"error\":\"The assistant couldn't run on this phone.\"}";
+                }
+                jsCallback(callback, out);
+            }, "ff-ai");
             t.start();
         }
 
@@ -394,13 +408,20 @@ public class MainActivity extends AppCompatActivity {
         public void ocrImage(String base64, String callback) {
             try {
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                int longest = Math.max(bounds.outWidth, bounds.outHeight);
+                opts.inSampleSize = 1;
+                while (longest / opts.inSampleSize > 2200) opts.inSampleSize *= 2;
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
                 if (bmp == null) { jsCallback(callback, "{\"ok\":false,\"error\":\"Couldn't read that image\"}"); return; }
                 TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                     .process(InputImage.fromBitmap(bmp, 0))
                     .addOnSuccessListener(text -> jsCallback(callback, ocrJson(text)))
                     .addOnFailureListener(e -> jsCallback(callback, "{\"ok\":false,\"error\":" + JSONObject.quote("Text recognition failed: " + e.getMessage()) + "}"));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 jsCallback(callback, "{\"ok\":false,\"error\":\"Couldn't read that image\"}");
             }
         }
@@ -408,7 +429,7 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface public void decodeStatement(String extension,String encoded,String password,int token){
             new Thread(()->{JSONObject result=new JSONObject();try{byte[] data=Base64.decode(encoded,Base64.DEFAULT);if(data.length>4*1024*1024)throw new IllegalArgumentException("File exceeds 4 MB");
                 result=extension.equals("xlsx")?StatementDocumentReader.xlsx(data):extension.equals("pdf")?StatementDocumentReader.pdf(MainActivity.this,data,password):new JSONObject().put("error","Use CSV, XLSX or a text-based PDF");
-            }catch(Exception e){try{result.put("error",e.getMessage()==null?"Statement extraction failed":e.getMessage());}catch(Exception ignored){}}
+            }catch(Throwable e){result=new JSONObject();try{result.put("error",e instanceof Exception&&e.getMessage()!=null?e.getMessage():"Statement extraction failed");}catch(Exception ignored){}}
             final String json=result.toString();runOnUiThread(()->webView.evaluateJavascript("window.onStatementDecoded("+token+","+JSONObject.quote(json)+")",null));},"statement-extraction").start();
         }
 
@@ -541,12 +562,30 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public int sdkInt() { return Build.VERSION.SDK_INT; }
+
+        // Android 13+ greys out notification access for apps installed outside Play ("restricted
+        // setting"). The fix is in this app's own App info screen: ⋮ → Allow restricted settings.
+        @JavascriptInterface
+        public void openAppDetails() {
+            runOnUiThread(() -> {
+                try {
+                    suppressNextLock = true;
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) {
+                    suppressNextLock = false;
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void openNotificationListenerSettings() {
             runOnUiThread(() -> {
                 try {
                     suppressNextLock = true;
                     startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -575,6 +614,7 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(Intent.createChooser(shareIntent,
                         TextUtils.isEmpty(title) ? "Share" : title));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -619,6 +659,7 @@ public class MainActivity extends AppCompatActivity {
                     suppressNextLock = true;
                     startActivity(Intent.createChooser(send, "Share"));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -634,6 +675,7 @@ public class MainActivity extends AppCompatActivity {
                     suppressNextLock = true;
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -909,18 +951,21 @@ public class MainActivity extends AppCompatActivity {
         if (pageLoaded && webView != null) {
             webView.evaluateJavascript("if(typeof ffxOnPause==='function')ffxOnPause();", null);
         }
-        if (suppressNextLock) {
-            // We're the ones navigating away (file picker, SAF save, a settings screen, an
-            // external link) — don't count this as "left the app".
-            suppressNextLock = false;
-        } else {
-            awaitingLockCheck = true;
-        }
+        // We may be the ones navigating away (file picker, SAF save, a settings screen, a share
+        // sheet). That only skips the lock if the user comes back quickly; otherwise (share to
+        // WhatsApp, then leave the phone) the app locks as usual.
+        leftForExternal = suppressNextLock;
+        suppressNextLock = false;
+        pausedAt = System.currentTimeMillis();
+        awaitingLockCheck = true;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        boolean quickExternalTrip = leftForExternal && System.currentTimeMillis() - pausedAt < 120000;
+        leftForExternal = false;
+        if (awaitingLockCheck && quickExternalTrip) awaitingLockCheck = false;
         if (awaitingLockCheck) {
             awaitingLockCheck = false;
             // relock() is a JS function in index.html; it decides whether to actually show the

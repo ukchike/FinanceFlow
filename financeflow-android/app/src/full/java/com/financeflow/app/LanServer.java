@@ -22,9 +22,14 @@ import java.util.Map;
 
 /**
  * Wi-Fi desktop editor: a tiny HTTP server on the local network. A laptop on the same Wi-Fi opens
- * http://phone-ip:8765, enters the 6-digit PIN shown in the app, and edits records; every read and
+ * http://phone-ip:8765, enters the pairing code shown in the app, and edits records; every read and
  * write goes through the WebView (lanSnapshot / lanApply in money-tools.js), so the app stays the
  * single source of truth. Full build only (needs the INTERNET permission).
+ *
+ * Security: the server binds only to the Wi-Fi/hotspot address. Every /api call is encrypted and
+ * authenticated with keys derived from a random 16-character pairing code (LanCrypto); the code
+ * itself never crosses the network, requests carry a timestamp and single-use nonce, and wrong
+ * attempts trigger a short cool-down instead of a permanent lock-out.
  */
 public final class LanServer {
     public static final boolean AVAILABLE = true;
@@ -39,8 +44,11 @@ public final class LanServer {
     }
 
     private static ServerSocket server;
-    private static volatile String pin;
+    private static volatile String code;
+    private static volatile LanCrypto box;
     private static volatile int failures;
+    private static volatile long blockedUntil;
+    private static final java.util.LinkedHashSet<String> seenNonces = new java.util.LinkedHashSet<>();
     private static volatile long lastActive;
 
     private LanServer() {}
@@ -48,12 +56,17 @@ public final class LanServer {
     public static synchronized String start(Host host) {
         if (server != null && !server.isClosed()) return status();
         try {
+            String ip = localIp();
+            if (ip == null) return "{\"running\":false,\"error\":\"Connect the phone to Wi-Fi (or turn on its hotspot) first.\"}";
             ServerSocket s = new ServerSocket();
             s.setReuseAddress(true);
-            s.bind(new InetSocketAddress(PORT));
+            s.bind(new InetSocketAddress(InetAddress.getByName(ip), PORT));
             server = s;
-            pin = String.format(Locale.US, "%06d", new SecureRandom().nextInt(1000000));
+            code = LanCrypto.newCode();
+            box = new LanCrypto(code);
             failures = 0;
+            blockedUntil = 0;
+            synchronized (seenNonces) { seenNonces.clear(); }
             lastActive = System.currentTimeMillis();
             Thread accept = new Thread(() -> acceptLoop(s, host), "ff-lan");
             accept.setDaemon(true);
@@ -76,7 +89,8 @@ public final class LanServer {
     public static synchronized void stop() {
         try { if (server != null) server.close(); } catch (Exception ignored) {}
         server = null;
-        pin = null;
+        code = null;
+        box = null;
     }
 
     public static synchronized String status() {
@@ -87,7 +101,7 @@ public final class LanServer {
             if (running) {
                 String ip = localIp();
                 o.put("url", ip == null ? "" : "http://" + ip + ":" + PORT);
-                o.put("pin", pin);
+                o.put("code", code);
                 o.put("wifi", ip != null);
             }
             return o.toString();
@@ -137,24 +151,40 @@ public final class LanServer {
                 return;
             }
             if (!path.startsWith("/api/")) { respond(sock, 404, "text/plain", "Not found"); return; }
-            if (failures >= 5) { respond(sock, 423, "application/json", "{\"error\":\"Locked after too many wrong PINs. Restart the editor on your phone.\"}"); return; }
-            String given = headers.getOrDefault("x-ff-pin", "");
-            String expected = pin;
-            if (expected == null || !MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {
-                failures++;
-                respond(sock, 401, "application/json", "{\"error\":\"Wrong PIN\"}");
+            long now = System.currentTimeMillis();
+            if (now < blockedUntil) { respond(sock, 429, "application/json", "{\"error\":\"Too many wrong codes. Wait a minute and try again.\"}"); return; }
+            if (!"POST".equals(method) || !("/api/data".equals(path) || "/api/apply".equals(path))) { respond(sock, 404, "application/json", "{\"error\":\"Not found\"}"); return; }
+            LanCrypto k = box;
+            String plain = null, reqNonce = null;
+            try {
+                JSONObject env = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                long t = env.getLong("t");
+                reqNonce = env.getString("n");
+                if (k != null && Math.abs(now - t) < 5 * 60 * 1000L) plain = k.open(path, t, reqNonce, env.getString("c"), env.getString("m"));
+                if (plain != null) {
+                    synchronized (seenNonces) {
+                        if (!seenNonces.add(reqNonce)) plain = null;
+                        while (seenNonces.size() > 2000) { java.util.Iterator<String> it = seenNonces.iterator(); it.next(); it.remove(); }
+                    }
+                }
+            } catch (Exception ignored) { plain = null; }
+            if (plain == null) {
+                if (++failures >= 5) { failures = 0; blockedUntil = now + 60000; }
+                respond(sock, 401, "application/json", "{\"error\":\"Wrong pairing code\"}");
                 return;
             }
-            String js;
-            if ("GET".equals(method) && "/api/data".equals(path)) js = "lanSnapshot()";
-            else if ("POST".equals(method) && "/api/apply".equals(path))
-                js = "lanApply(" + JSONObject.quote(new String(body, 0, read, StandardCharsets.UTF_8)) + ")";
-            else { respond(sock, 404, "application/json", "{\"error\":\"Not found\"}"); return; }
+            failures = 0;
+            String js = "/api/data".equals(path) ? "lanSnapshot()" : "lanApply(" + JSONObject.quote(plain) + ")";
             String result = host.eval(js, 15000);
             if (result == null || "null".equals(result)) { respond(sock, 503, "application/json", "{\"error\":\"Open FinanceFlow on the phone and try again.\"}"); return; }
             // evaluateJavascript returns the JS string JSON-encoded; unwrap it.
             String json = new org.json.JSONArray("[" + result + "]").getString(0);
-            respond(sock, 200, "application/json; charset=utf-8", json);
+            String[] sealed = k.seal(reqNonce, json);
+            JSONObject out = new JSONObject();
+            out.put("n", sealed[0]);
+            out.put("c", sealed[1]);
+            out.put("m", sealed[2]);
+            respond(sock, 200, "application/json; charset=utf-8", out.toString());
         } catch (Exception ignored) {
         }
     }

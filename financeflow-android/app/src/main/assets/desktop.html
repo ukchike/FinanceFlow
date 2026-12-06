@@ -38,11 +38,11 @@ tr.ro td{color:var(--muted)}
 <body>
 <div id="login">
   <h1>FinanceFlow on your computer</h1>
-  <p class="muted">Enter the 6-digit PIN shown on your phone under Money tools › Wi-Fi editor.</p>
+  <p class="muted">Enter the pairing code shown on your phone under Money tools › Wi-Fi editor.</p>
   <div id="loginMsg"></div>
-  <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="••••••">
+  <input id="pin" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
   <button class="primary" style="width:100%" onclick="login()">Connect</button>
-  <p class="muted" style="font-size:12px;margin-top:14px">Your phone stays the master copy. Nothing leaves your Wi-Fi network.</p>
+  <p class="muted" style="font-size:12px;margin-top:14px">Your phone stays the master copy. Nothing leaves your Wi-Fi network, and everything sent is encrypted with the pairing code.</p>
 </div>
 <div id="app" hidden>
 <header>
@@ -64,18 +64,51 @@ tr.ro td{color:var(--muted)}
 </main>
 </div>
 <script>
-let PIN="",data=null,edits={},adds=[],dels=new Set(),seq=0;
+// ── Wi-Fi editor message protection (mirrors LanCrypto.java; WebCrypto is unavailable on http://) ──
+const FFW=(()=>{
+const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+const W=new Uint32Array(64);
+function sha(...parts){
+  let len=0;for(const p of parts)len+=p.length;
+  const total=((len+9+63)>>6)<<6,m=new Uint8Array(total);let o=0;for(const p of parts){m.set(p,o);o+=p.length;}
+  m[len]=0x80;const dv=new DataView(m.buffer);dv.setUint32(total-4,(len*8)>>>0);dv.setUint32(total-8,Math.floor(len/0x20000000));
+  let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+  for(let off=0;off<total;off+=64){
+    for(let i=0;i<16;i++)W[i]=dv.getUint32(off+i*4);
+    for(let i=16;i<64;i++){const a=W[i-15],b=W[i-2];const s0=((a>>>7)|(a<<25))^((a>>>18)|(a<<14))^(a>>>3),s1=((b>>>17)|(b<<15))^((b>>>19)|(b<<13))^(b>>>10);W[i]=(W[i-16]+s0+W[i-7]+s1)|0;}
+    let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
+    for(let i=0;i<64;i++){const S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7)),ch=(e&f)^(~e&g),t1=(h+S1+ch+K[i]+W[i])|0,S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10)),mj=(a&b)^(a&c)^(b&c),t2=(S0+mj)|0;h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;}
+    h0=(h0+a)|0;h1=(h1+b)|0;h2=(h2+c)|0;h3=(h3+d)|0;h4=(h4+e)|0;h5=(h5+f)|0;h6=(h6+g)|0;h7=(h7+h)|0;
+  }
+  const out=new Uint8Array(32),ov=new DataView(out.buffer);[h0,h1,h2,h3,h4,h5,h6,h7].forEach((v,i)=>ov.setUint32(i*4,v>>>0));return out;
+}
+const enc=s=>new TextEncoder().encode(s),dec=b=>new TextDecoder().decode(b);
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+const unhex=h=>new Uint8Array((h.match(/../g)||[]).map(x=>parseInt(x,16)));
+function hmac(key,msg){const k=new Uint8Array(64);k.set(key.length>64?sha(key):key);const ip=k.map(x=>x^0x36),op=k.map(x=>x^0x5c);return sha(op,sha(ip,msg));}
+function b64e(b){let s="";for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(s);}
+function b64d(s){const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return u;}
+function keys(code){const k=sha(enc("ffwifi-v1:"+String(code).toUpperCase().replace(/[^A-Z0-9]/g,"")));return{e:sha(k,enc("enc")),m:sha(k,enc("mac"))};}
+function xor(ek,data,dir,nonce){const out=new Uint8Array(data.length),ctr=new Uint8Array(4),d=new Uint8Array([dir.charCodeAt(0)]);
+  for(let block=0,off=0;off<data.length;block++,off+=32){ctr[0]=block>>>24;ctr[1]=block>>>16;ctr[2]=block>>>8;ctr[3]=block;const ks=sha(ek,d,nonce,ctr);for(let i=0;i<32&&off+i<data.length;i++)out[off+i]=data[off+i]^ks[i];}return out;}
+function seal(k,path,plain){const n=crypto.getRandomValues(new Uint8Array(16)),t=Date.now(),c=b64e(xor(k.e,enc(plain),"q",n)),nh=hex(n);return{t,n:nh,c,m:hex(hmac(k.m,enc("q|"+path+"|"+t+"|"+nh+"|"+c)))};}
+function open(k,reqN,res){const exp=hex(hmac(k.m,enc("s|"+reqN+"|"+res.n+"|"+res.c)));if(exp!==res.m)throw new Error("Response failed verification");return dec(xor(k.e,b64d(res.c),"s",unhex(res.n)));}
+return{sha,hmac,hex,keys,seal,open,xor,enc,dec,b64e,b64d,unhex};
+})();
+
+let KEYS=null,data=null,edits={},adds=[],dels=new Set(),seq=0;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>(data?.symbol||"")+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 async function api(path,body){
-  const r=await fetch(path,{method:body?"POST":"GET",headers:{"X-FF-PIN":PIN,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const req=FFW.seal(KEYS,path,body?JSON.stringify(body):"");
+  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(req)});
   const j=await r.json().catch(()=>({error:"Unexpected response"}));
   if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
-  return j;
+  return JSON.parse(FFW.open(KEYS,req.n,j));
 }
 async function login(){
-  PIN=$("pin").value.trim();
+  KEYS=FFW.keys($("pin").value.trim());
   try{await reload();$("login").hidden=true;$("app").hidden=false;}
   catch(e){$("loginMsg").innerHTML=`<div class="msg err">${esc(e.message)}</div>`;}
 }
