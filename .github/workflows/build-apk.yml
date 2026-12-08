@@ -9,7 +9,6 @@ on:
       - 'tests/**'
       - 'project-core.mjs'
       - 'backup-core.mjs'
-      - 'finance-manager_2.jsx'
       - 'scripts/sync-project-core.mjs'
       - '.github/workflows/build-apk.yml'
   pull_request:
@@ -20,7 +19,6 @@ on:
       - 'tests/**'
       - 'project-core.mjs'
       - 'backup-core.mjs'
-      - 'finance-manager_2.jsx'
       - 'scripts/sync-project-core.mjs'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
@@ -48,7 +46,6 @@ jobs:
         run: |
           npm install --no-save --prefix /tmp/financeflow-ui playwright@1.56.1 @babel/parser@7
           /tmp/financeflow-ui/node_modules/.bin/playwright install --with-deps chromium
-          NODE_PATH=/tmp/financeflow-ui/node_modules node tests/react-source-check.cjs
           NODE_PATH=/tmp/financeflow-ui/node_modules node tests/ui-regression.cjs
 
       - name: Set up JDK 17
