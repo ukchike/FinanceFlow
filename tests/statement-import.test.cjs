@@ -57,7 +57,7 @@ function app({accept=true,promptValue=null}={}){
   const storage=new Map();
   const localStorage={get length(){return storage.size;},key:i=>[...storage.keys()][i],getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
   const ctx=vm.createContext({crypto:require('node:crypto').webcrypto,TextEncoder,TextDecoder,prompt:()=>promptValue,localStorage,FinanceCore:core,StatementImport:S,window:{},document:{addEventListener(){},getElementById:el},console,Date,Math,Set,Intl,JSON,alert:m=>alerts.push(m),confirm:()=>accept,setTimeout:()=>0,clearTimeout(){}});
-  vm.runInContext(source,ctx);vm.runInContext('save=()=>{};render=()=>{};showToast=()=>{};showUndoToast=(label,undo)=>{window.testUndo=undo;};',ctx);
+  vm.runInContext(fs.readFileSync('financeflow-android/app/src/main/assets/money-tools.js','utf8'),ctx);vm.runInContext(fs.readFileSync('financeflow-android/app/src/main/assets/share-sync.js','utf8'),ctx);vm.runInContext(source,ctx);vm.runInContext('save=()=>{};render=()=>{};showToast=()=>{};showUndoToast=(label,undo)=>{window.testUndo=undo;};',ctx);
   return code=>vm.runInContext(code,ctx);
 }
 test('application import confirmation, undo and repeat upload do not double balances',()=>{
@@ -174,7 +174,7 @@ test('navigation identifies current page and recommended layout keeps financial 
   const run=app();run(`V='transactions';renderNav();`);
   assert.ok(run(`$('bnav').innerHTML`).includes('aria-label="Transactions" aria-current="page"'));
   run(`homeLayout=['recent','balance'];hiddenHomeSections=['budget'];restoreDefaultHome();`);
-  assert.equal(run('homeLayout.slice(0,5).join(",")'),'balance,accounts,stats,budget,recent');
+  assert.equal(run('homeLayout.slice(0,8).join(",")'),'balance,pulse,quick,tools,accounts,stats,budget,recent');
   assert.equal(run('showNetworthChartHome'),false);assert.equal(run('hiddenHomeSections.join(",")'),'trend');
 });
 
@@ -270,4 +270,40 @@ test('statement matching marks an existing transfer endpoint and adds no financi
 test('editing matched financial values invalidates the old match and reconciliation',()=>{
  const run=app();run(`accounts=[{id:'a',name:'Cash',currency:'NGN'}];txns=[{id:'t',accountId:'a',type:'expense',amount:100,date:'2026-10-08',category:'Other',cleared:true,statementMatches:[{key:'old',accountId:'a'}]}];window._eAcc='a';window._eType='expense';window._eCat='Other';$('eAmt').value='200';$('eDate').value='2026-10-08';$('eDesc').value='Correct amount';$('eCleared').checked=true;saveTx('t');`);
  assert.equal(run('txns[0].amount'),200);assert.equal(run('txns[0].statementMatches'),undefined);assert.equal(run('txns[0].cleared'),false);
+});
+
+// ── audit fixes ──
+test('outside data is made inert: quotes, angle brackets and entity tricks are neutralised',()=>{
+  const run=app();
+  assert.equal(run(`ffSafeStr('<img src=x onerror=alert(1)>')`).includes('<'),false);
+  assert.equal(run(`ffSafeStr("x');alert(1);('")`).includes("'"),false);
+  assert.equal(run(`ffSafeStr('a&#39;b')`),'a&​#39;b');
+  assert.equal(run(`ffSafeStr('Food & Dining')`),'Food & Dining');
+  assert.equal(run(`ffSafeColor('red;background:url(x)')`),'#3b82f6');
+  assert.equal(run(`ffSafeColor('#22c55e')`),'#22c55e');
+});
+test('backups written by older builds are repaired, not rejected',()=>{
+  const run=app();run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];txns=[{id:'t',accountId:'a',amount:100,date:'2026-01-01',type:'expense',category:'Other'}];`);
+  const fixed=run(`{const d=JSON.parse(JSON.stringify(backupData()));d.budgets=[{id:'b',cat:'Food',limit:500,period:'month'}];d.txns[0].amount='700';d.txns[0].projectId='gone';
+    d.txns.push({id:'x',type:'transfer',fromAccountId:'a',toAccountId:'a2',amount:33.333,receivedAmount:33.333,exchangeRate:1,date:'2026-01-02'});d.accounts.push({id:'a2',name:'Cash',currency:'NGN'});
+    const v=validateBackupData(d);JSON.stringify([v.budgets[0].subs,v.txns[0].amount,v.txns[0].projectId,v.txns[1].amount])}`);
+  assert.equal(fixed,JSON.stringify([[],700,undefined,33.33]));
+});
+test('restoring a backup keeps this phone\'s shared-space memberships',()=>{
+  const run=app();run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];ffx.spaces=[{id:'g1',token:'t',key:'k',url:'https://x',kind:'project'}];`);
+  run(`{const d=JSON.parse(JSON.stringify(backupData()));applyBackupData(d);}`);
+  assert.equal(run('ffx.spaces.length'),1);
+});
+test('editing a project-funding income keeps it linked to the project',()=>{
+  const run=app();
+  const src=require('fs').readFileSync('financeflow-android/app/src/main/assets/index.html','utf8');
+  assert.ok(src.includes('else if(!t.funding)delete t.projectId;'));
+});
+test('entered amounts are rounded to cents',()=>{const run=app();assert.equal(run(`parseAmount('33.333')`),33.33);assert.equal(run(`parseAmount('1,250.505')`),1250.51);});
+test('importing from another app keeps genuinely identical rows',()=>{
+  const run=app();run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];txns=[];`);
+  const n=run(`ffxImportPlan([["Date","Amount","Note"],["2026-11-02","-500","Coffee"],["2026-11-02","-500","Coffee"],["2026-11-02","-500","Coffee"]],{dest:'a'}).items.length`);
+  assert.equal(n,3);
+  run(`txns=[{id:'e',date:'2026-11-02',accountId:'a',type:'expense',amount:500,description:'coffee'}];`);
+  assert.equal(run(`ffxImportPlan([["Date","Amount","Note"],["2026-11-02","-500","Coffee"],["2026-11-02","-500","Coffee"]],{dest:'a'}).items.length`),1);
 });

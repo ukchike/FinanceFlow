@@ -89,6 +89,36 @@ jobs:
           mv "$STD" financeflow-android/app/build/outputs/apk/standard/release/FinanceFlow.apk
           mv "$FULL" financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk
 
+      # Key rotation. Gradle signs with the original key (it was public in this repo). When the
+      # FF_KEYSTORE_B64 / FF_KEYSTORE_PASSWORD secrets exist, re-sign with APK Signature Scheme v3
+      # rotation: the original key vouches for the new one, so phones on Android 9+ accept the
+      # update over an existing install and from then on trust only the new key.
+      - name: Sign with the rotated release key
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/magical-faraday-4anqxg'
+        env:
+          FF_KEYSTORE_B64: ${{ secrets.FF_KEYSTORE_B64 }}
+          FF_KEYSTORE_PASSWORD: ${{ secrets.FF_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$FF_KEYSTORE_B64" ] || [ -z "$FF_KEYSTORE_PASSWORD" ]; then
+            echo "::warning::FF_KEYSTORE_B64 / FF_KEYSTORE_PASSWORD secrets are missing - this release is still signed with the old, publicly known key."
+            exit 0
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$BT" ]; then sdkmanager "build-tools;34.0.0" >/dev/null; BT="$ANDROID_HOME/build-tools/34.0.0"; fi
+          echo "$FF_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/new.p12"
+          OLD=financeflow-android/app/financeflow-release.keystore
+          "$BT/apksigner" rotate --out "$RUNNER_TEMP/lineage" \
+            --old-signer --ks "$OLD" --ks-pass pass:financeflow123 --ks-key-alias financeflow --key-pass pass:financeflow123 \
+            --new-signer --ks "$RUNNER_TEMP/new.p12" --ks-type PKCS12 --ks-pass env:FF_KEYSTORE_PASSWORD --ks-key-alias financeflow2026 --key-pass env:FF_KEYSTORE_PASSWORD
+          for APK in financeflow-android/app/build/outputs/apk/standard/release/FinanceFlow.apk financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk; do
+            "$BT/apksigner" sign --ks "$OLD" --ks-pass pass:financeflow123 --ks-key-alias financeflow --key-pass pass:financeflow123 \
+              --next-signer --ks "$RUNNER_TEMP/new.p12" --ks-type PKCS12 --ks-pass env:FF_KEYSTORE_PASSWORD --ks-key-alias financeflow2026 --key-pass env:FF_KEYSTORE_PASSWORD \
+              --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 --out "$APK.signed" "$APK"
+            mv "$APK.signed" "$APK"
+            "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using|Signer|SHA-256" | head -12
+          done
+          rm -f "$RUNNER_TEMP/new.p12" "$RUNNER_TEMP/lineage"
+
       - name: Upload APK artifacts
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/magical-faraday-4anqxg'
         uses: actions/upload-artifact@v4

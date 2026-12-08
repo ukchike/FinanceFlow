@@ -39,18 +39,41 @@ public class BankAlertListenerService extends NotificationListenerService {
 
         Notification n = sbn.getNotification();
         if (n == null || n.extras == null) return;
+        // A group summary ("3 new messages") repeats its children and carries no amount.
+        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        // Parse and store off the main thread (Keystore crypto + disk write per notification).
+        WORKER.execute(() -> process(sbn, n, pkg, prefs));
+    }
+
+    private static final java.util.concurrent.ExecutorService WORKER = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void process(StatusBarNotification sbn, Notification n, String pkg, SharedPreferences prefs) {
         Bundle extras = n.extras;
         String title = safeString(extras.getCharSequence(Notification.EXTRA_TITLE));
         String text = safeString(extras.getCharSequence(Notification.EXTRA_TEXT));
         String bigText = safeString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
+        // SMS apps (Google/Samsung Messages) use MessagingStyle: once two or more messages are
+        // unread, EXTRA_TEXT becomes "2 new messages", so read the newest message itself.
+        String latest = "";
+        try {
+            android.os.Parcelable[] msgs = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if (msgs != null && msgs.length > 0 && msgs[msgs.length - 1] instanceof Bundle)
+                latest = safeString(((Bundle) msgs[msgs.length - 1]).getCharSequence("text"));
+            if (latest.isEmpty()) {
+                CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+                if (lines != null && lines.length > 0) latest = safeString(lines[lines.length - 1]);
+            }
+        } catch (Exception ignored) {}
         // Expanded text usually repeats EXTRA_TEXT: use the expanded form once.
-        String combined = (title + " " + (bigText.isEmpty() ? text : bigText)).trim();
+        String body = !latest.isEmpty() ? latest : (bigText.isEmpty() ? text : bigText);
+        String combined = (title + " " + body).trim();
         BankAlertParser.Result parsed = BankAlertParser.parse(combined);
         if (parsed == null) return;
         // Notification identity distinguishes two genuine identical purchases. A repost of the
         // same notification/text is ignored; a new notification with identical text is retained.
         String notificationKey = sbn.getKey() != null ? sbn.getKey() : pkg;
-        String dedupeKey = pkg + "|" + notificationKey + "|" + sbn.getPostTime() + "|" + combined.hashCode();
+        long when = n.when > 0 ? n.when : sbn.getPostTime();
+        String dedupeKey = pkg + "|" + notificationKey + "|" + when + "|" + combined.hashCode();
         synchronized (LOCK) {
             if (prefs.getStringSet(KEY_IGNORED, java.util.Collections.emptySet()).contains(pkg)) return;
             String seenJoined;try{seenJoined=BankAlertStore.get(this,KEY_SEEN,"");}catch(Exception e){return;}
@@ -59,7 +82,7 @@ public class BankAlertListenerService extends NotificationListenerService {
             try {
                 JSONArray pending = new JSONArray(BankAlertStore.get(this,KEY_PENDING,"[]"));
                 JSONObject entry = new JSONObject();
-                entry.put("id", notificationKey + "_" + sbn.getPostTime() + "_" + combined.hashCode());
+                entry.put("id", notificationKey + "_" + when + "_" + combined.hashCode());
                 entry.put("amount", parsed.amount);
                 entry.put("currency", parsed.currency);
                 entry.put("parserVersion", 2);
@@ -70,7 +93,7 @@ public class BankAlertListenerService extends NotificationListenerService {
                 try { label = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString(); } catch (Exception ignored) {}
                 entry.put("appName", label);
                 entry.put("type", parsed.type);
-                entry.put("text", combined.length() > 2000 ? combined.substring(0, 2000) : combined);
+                entry.put("text", combined.length() > 600 ? combined.substring(0, 600) : combined);
                 entry.put("timestamp", sbn.getPostTime());
 
                 JSONArray trimmed = new JSONArray();

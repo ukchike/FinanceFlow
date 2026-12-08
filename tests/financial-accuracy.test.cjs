@@ -12,6 +12,8 @@ function app(rendering=false){
     window:{},document:{addEventListener(){},getElementById:element},
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},
     alert(){},confirm:()=>true,prompt:(message,value)=>value,setTimeout:()=>0,clearTimeout(){}});
+  vm.runInContext(fs.readFileSync('financeflow-android/app/src/main/assets/money-tools.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('financeflow-android/app/src/main/assets/share-sync.js','utf8'),context);
   vm.runInContext(source,context);
   vm.runInContext('save=()=>{};showToast=()=>{};checkBudgetAlerts=()=>{};applyTheme=()=>{};',context);
   if(!rendering)vm.runInContext('render=()=>{};',context);
@@ -82,7 +84,7 @@ test('cumulative budget carry includes overspend and zero remaining limit',()=>{
   const run=app();run(`accounts=[{id:'a',currency:'NGN'}];txns=[{accountId:'a',date:'2026-01-10',type:'expense',category:'Food',amount:60},{accountId:'a',date:'2026-02-10',type:'expense',category:'Food',amount:80}];
     budgets=[{cat:'Food',limit:100,rollover:true,rolloverStart:'2026-01-01',rolloverPeriod:'month'}];`);
   assert.equal(run(`budgetEffLimit(budgets[0],'month',new Date(2026,2,1))`),160);
-  run(`txns[0].amount=350;`);
+  run(`txns[0].amount=350;ffxVer++;`); // the app always saves (which bumps ffxVer) after editing an entry
   assert.equal(run(`budgetEffLimit(budgets[0],'month',new Date(2026,1,1))`),0);
   assert.equal(run(`budgetEffLimit(budgets[0],'month',new Date(2026,2,1))`),0);
 });

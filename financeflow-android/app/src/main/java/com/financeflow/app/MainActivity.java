@@ -14,6 +14,10 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Rect;
+import android.view.HapticFeedbackConstants;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -36,6 +40,11 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -65,6 +74,8 @@ public class MainActivity extends AppCompatActivity {
     // them doesn't re-trigger the lock.
     private boolean suppressNextLock = false;
     private boolean awaitingLockCheck = false;
+    private boolean leftForExternal = false;
+    private long pausedAt = 0;
 
     // ── Quick Settings tile / home-screen widget "+ Add" button ──
     // Both launch MainActivity with this intent extra; JS's handleShortcutAction() is invoked
@@ -87,7 +98,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        applySecureRecents(getSharedPreferences(UX_PREFS, MODE_PRIVATE).getBoolean(KEY_SECURE_RECENTS, true));
         setContentView(R.layout.activity_main);
 
         createNotificationChannel();
@@ -109,6 +120,9 @@ public class MainActivity extends AppCompatActivity {
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // Follow the phone's font-size setting (accessibility), capped so layouts don't break.
+        float fontScale = getResources().getConfiguration().fontScale;
+        settings.setTextZoom(Math.max(85, Math.min(130, Math.round(fontScale * 100))));
 
         webView.addJavascriptInterface(new AndroidBridge(), "Android");
         webView.setWebViewClient(new WebViewClient() {
@@ -179,9 +193,25 @@ public class MainActivity extends AppCompatActivity {
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
+                // params.getAcceptTypes() returns the <input accept> attribute's tokens
+                // verbatim, which for our inputs are file extensions like ".json", not MIME
+                // types. Passing an extension string as EXTRA_MIME_TYPES isn't a valid MIME
+                // pattern, and Samsung's "My Files" picker (and some others) then filters
+                // every tab - Recent, Internal storage, cloud - down to "No files" instead of
+                // ignoring the bad hint. Only forward tokens that actually look like MIME
+                // types (contain a "/"); extension-only accepts fall back to the unfiltered
+                // "*/*" already set above, and the page itself validates the chosen file.
                 String[] acceptTypes = params.getAcceptTypes();
-                if (acceptTypes != null && acceptTypes.length > 0 && !TextUtils.isEmpty(acceptTypes[0])) {
-                    intent.putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes);
+                if (acceptTypes != null) {
+                    java.util.ArrayList<String> mimeTypes = new java.util.ArrayList<>();
+                    for (String type : acceptTypes) {
+                        if (!TextUtils.isEmpty(type) && type.contains("/")) {
+                            mimeTypes.add(type);
+                        }
+                    }
+                    if (!mimeTypes.isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toArray(new String[0]));
+                    }
                 }
                 try {
                     suppressNextLock = true;
@@ -282,11 +312,124 @@ public class MainActivity extends AppCompatActivity {
 
     private SecureStore secureStore;
     private synchronized SecureStore secureStore(){if(secureStore==null)secureStore=new SecureStore(MainActivity.this);return secureStore;}
+    private static final java.util.regex.Pattern JS_CALLBACK = java.util.regex.Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$]{0,60}$");
+
+    private void jsCallback(String cb, String json) {
+        if (cb == null || !JS_CALLBACK.matcher(cb).matches()) return;
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript("if(typeof " + cb + "==='function')" + cb + "(" + JSONObject.quote(json) + ")", null);
+        });
+    }
+
+    private final LanServer.Host lanHost = new LanServer.Host() {
+        @Override
+        public String eval(String js, long timeoutMs) {
+            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            final String[] result = {null};
+            runOnUiThread(() -> {
+                if (webView == null || !pageLoaded) { done.countDown(); return; }
+                webView.evaluateJavascript(js, v -> { result[0] = v; done.countDown(); });
+            });
+            try { done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+            return result[0];
+        }
+
+        @Override
+        public String asset(String name) {
+            try (java.io.InputStream in = getAssets().open(name)) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return out.toString("UTF-8");
+            } catch (Exception e) {
+                return "<p>Desktop editor page missing.</p>";
+            }
+        }
+    };
+
+    @Override
+    protected void onDestroy() {
+        LanServer.stop();
+        if (webView != null) {
+            try { webView.stopLoading(); webView.removeJavascriptInterface("Android"); webView.destroy(); } catch (Throwable ignored) {}
+        }
+        super.onDestroy();
+    }
+
     private class AndroidBridge {
+        @JavascriptInterface
+        public String getAppVersion() {
+            return BuildConfig.VERSION_NAME + " · " + (ClaudeAssistant.AVAILABLE ? "Full" : "Standard");
+        }
+
+        @JavascriptInterface
+        public boolean aiAvailable() { return ClaudeAssistant.AVAILABLE && Build.VERSION.SDK_INT >= 26; }
+
+        @JavascriptInterface
+        public void aiAsk(String apiKey, String contextJson, String historyJson, String callback) {
+            Thread t = new Thread(() -> {
+                String out;
+                try {
+                    out = Build.VERSION.SDK_INT >= 26 ? ClaudeAssistant.ask(apiKey, contextJson, historyJson)
+                        : "{\"ok\":false,\"error\":\"The assistant needs Android 8 or newer.\"}";
+                } catch (Throwable e) {
+                    out = "{\"ok\":false,\"error\":\"The assistant couldn't run on this phone.\"}";
+                }
+                jsCallback(callback, out);
+            }, "ff-ai");
+            t.start();
+        }
+
+        @JavascriptInterface
+        public boolean syncAvailable() { return SyncClient.AVAILABLE; }
+
+        @JavascriptInterface
+        public void syncCall(String url, String json, String callback) {
+            Thread t = new Thread(() -> jsCallback(callback, SyncClient.post(url, json)), "ff-sync");
+            t.start();
+        }
+
+        @JavascriptInterface
+        public boolean lanAvailable() { return LanServer.AVAILABLE; }
+
+        @JavascriptInterface
+        public String lanStart() { return LanServer.start(lanHost); }
+
+        @JavascriptInterface
+        public void lanStop() { LanServer.stop(); }
+
+        @JavascriptInterface
+        public String lanStatus() { return LanServer.status(); }
+
+        // On-device text recognition (ML Kit, bundled model). Lines are regrouped into visual rows
+        // (left to right) so "Amount ..... N5,000" on a receipt stays one row for the JS parser.
+        @JavascriptInterface
+        public void ocrImage(String base64, String callback) {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                int longest = Math.max(bounds.outWidth, bounds.outHeight);
+                opts.inSampleSize = 1;
+                while (longest / opts.inSampleSize > 2200) opts.inSampleSize *= 2;
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                if (bmp == null) { jsCallback(callback, "{\"ok\":false,\"error\":\"Couldn't read that image\"}"); return; }
+                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    .process(InputImage.fromBitmap(bmp, 0))
+                    .addOnSuccessListener(text -> jsCallback(callback, ocrJson(text)))
+                    .addOnFailureListener(e -> jsCallback(callback, "{\"ok\":false,\"error\":" + JSONObject.quote("Text recognition failed: " + e.getMessage()) + "}"));
+            } catch (Throwable e) {
+                jsCallback(callback, "{\"ok\":false,\"error\":\"Couldn't read that image\"}");
+            }
+        }
+
         @JavascriptInterface public void decodeStatement(String extension,String encoded,String password,int token){
             new Thread(()->{JSONObject result=new JSONObject();try{byte[] data=Base64.decode(encoded,Base64.DEFAULT);if(data.length>4*1024*1024)throw new IllegalArgumentException("File exceeds 4 MB");
                 result=extension.equals("xlsx")?StatementDocumentReader.xlsx(data):extension.equals("pdf")?StatementDocumentReader.pdf(MainActivity.this,data,password):new JSONObject().put("error","Use CSV, XLSX or a text-based PDF");
-            }catch(Exception e){try{result.put("error",e.getMessage()==null?"Statement extraction failed":e.getMessage());}catch(Exception ignored){}}
+            }catch(Throwable e){result=new JSONObject();try{result.put("error",e instanceof Exception&&e.getMessage()!=null?e.getMessage():"Statement extraction failed");}catch(Exception ignored){}}
             final String json=result.toString();runOnUiThread(()->webView.evaluateJavascript("window.onStatementDecoded("+token+","+JSONObject.quote(json)+")",null));},"statement-extraction").start();
         }
 
@@ -419,12 +562,30 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public int sdkInt() { return Build.VERSION.SDK_INT; }
+
+        // Android 13+ greys out notification access for apps installed outside Play ("restricted
+        // setting"). The fix is in this app's own App info screen: ⋮ → Allow restricted settings.
+        @JavascriptInterface
+        public void openAppDetails() {
+            runOnUiThread(() -> {
+                try {
+                    suppressNextLock = true;
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) {
+                    suppressNextLock = false;
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void openNotificationListenerSettings() {
             runOnUiThread(() -> {
                 try {
                     suppressNextLock = true;
                     startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -453,6 +614,52 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(Intent.createChooser(shareIntent,
                         TextUtils.isEmpty(title) ? "Share" : title));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getSystemAccent(String mode) {
+            if (Build.VERSION.SDK_INT < 31) return "";
+            try {
+                int id = "light".equals(mode) ? android.R.color.system_accent1_600 : android.R.color.system_accent1_300;
+                int c = getResources().getColor(id, getTheme());
+                return String.format("#%06X", 0xFFFFFF & c);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void haptic(String kind) {
+            runOnUiThread(() -> {
+                if (webView == null) return;
+                int type = "heavy".equals(kind) ? HapticFeedbackConstants.LONG_PRESS
+                    : (Build.VERSION.SDK_INT >= 30 && "success".equals(kind)) ? HapticFeedbackConstants.CONFIRM
+                    : (Build.VERSION.SDK_INT >= 23 ? HapticFeedbackConstants.CONTEXT_CLICK : HapticFeedbackConstants.VIRTUAL_KEY);
+                webView.performHapticFeedback(type);
+            });
+        }
+
+        @JavascriptInterface
+        public void setSecureRecents(boolean secure) {
+            getSharedPreferences(UX_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SECURE_RECENTS, secure).apply();
+            runOnUiThread(() -> applySecureRecents(secure));
+        }
+
+        @JavascriptInterface
+        public void shareText(String text) {
+            if (TextUtils.isEmpty(text)) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_TEXT, text);
+                    suppressNextLock = true;
+                    startActivity(Intent.createChooser(send, "Share"));
+                } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -468,6 +675,7 @@ public class MainActivity extends AppCompatActivity {
                     suppressNextLock = true;
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception ignored) {
+                    suppressNextLock = false;
                 }
             });
         }
@@ -569,10 +777,12 @@ public class MainActivity extends AppCompatActivity {
                     .putString(BalanceWidgetProvider.KEY_BUDGET, o.optString("budget", ""))
                     .putString(BalanceWidgetProvider.KEY_INCOME, o.optString("income", "In —"))
                     .putString(BalanceWidgetProvider.KEY_EXPENSE, o.optString("expense", "Out —"))
+                    .putString(WidgetBase.JSON_KEY, json)
                     .apply();
             } catch (Exception ignored) {
             }
             BalanceWidgetProvider.updateAll(MainActivity.this);
+            try { WidgetBase.refreshAll(MainActivity.this); } catch (Exception ignored) { }
         }
 
         /** Fires a reminder immediately so the user can confirm notifications actually arrive. */
@@ -588,7 +798,22 @@ public class MainActivity extends AppCompatActivity {
          * when one last actually fired.
          */
         @JavascriptInterface
+        public void setReminderHours(int morning, int evening) {
+            getSharedPreferences(ReminderReceiver.PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("morning_hour", Math.max(0, Math.min(23, morning)))
+                .putInt("evening_hour", Math.max(0, Math.min(23, evening))).apply();
+            ReminderReceiver.loadHours(MainActivity.this);
+            boolean enabled = getSharedPreferences(ReminderReceiver.PREFS, Context.MODE_PRIVATE)
+                .getBoolean(ReminderReceiver.KEY_ENABLED, false);
+            if (enabled) {
+                ReminderReceiver.cancelAll(MainActivity.this);
+                ReminderReceiver.scheduleAll(MainActivity.this);
+            }
+        }
+
+        @JavascriptInterface
         public String reminderStatus() {
+            ReminderReceiver.loadHours(MainActivity.this);
             JSONObject o = new JSONObject();
             try {
                 o.put("notifications", NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled());
@@ -654,28 +879,93 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (webView.canGoBack()) {
-            webView.goBack();
+        // The UI is a single page, so WebView history is always empty and the old
+        // canGoBack() check exited the app on every press. handleBackButton() in index.html
+        // closes the top-most dialog/screen instead and returns "true" when it handled it.
+        if (webView == null || !pageLoaded) {
+            moveTaskToBack(true);
+            return;
+        }
+        webView.evaluateJavascript(
+            "(function(){try{return typeof handleBackButton==='function'&&handleBackButton()===true;}catch(e){return false;}})()",
+            value -> {
+                if (!"true".equals(value)) moveTaskToBack(true);
+            });
+    }
+
+    private static String ocrJson(Text text) {
+        try {
+            java.util.List<Text.Line> lines = new java.util.ArrayList<>();
+            for (Text.TextBlock b : text.getTextBlocks()) lines.addAll(b.getLines());
+            java.util.Collections.sort(lines, (a, b) -> Integer.compare(top(a), top(b)));
+            JSONArray rows = new JSONArray();
+            java.util.List<Text.Line> row = new java.util.ArrayList<>();
+            int rowMid = Integer.MIN_VALUE, rowH = 0;
+            for (Text.Line l : lines) {
+                Rect r = l.getBoundingBox();
+                int mid = r == null ? 0 : r.centerY(), h = r == null ? 20 : r.height();
+                if (!row.isEmpty() && Math.abs(mid - rowMid) > Math.max(rowH, h) * 0.6) { rows.put(joinRow(row)); row.clear(); }
+                if (row.isEmpty()) { rowMid = mid; rowH = h; }
+                row.add(l);
+            }
+            if (!row.isEmpty()) rows.put(joinRow(row));
+            return new JSONObject().put("ok", true).put("text", text.getText()).put("rows", rows).toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"Couldn't read the text\"}";
+        }
+    }
+
+    private static int top(Text.Line l) { Rect r = l.getBoundingBox(); return r == null ? 0 : r.centerY(); }
+
+    private static String joinRow(java.util.List<Text.Line> row) {
+        java.util.Collections.sort(row, (a, b) -> {
+            Rect ra = a.getBoundingBox(), rb = b.getBoundingBox();
+            return Integer.compare(ra == null ? 0 : ra.left, rb == null ? 0 : rb.left);
+        });
+        StringBuilder sb = new StringBuilder();
+        for (Text.Line l : row) { if (sb.length() > 0) sb.append("  "); sb.append(l.getText()); }
+        return sb.toString();
+    }
+
+    private static final String UX_PREFS = "ux_prefs";
+    private static final String KEY_SECURE_RECENTS = "secure_recents";
+
+    // Android 13+: blank only the recent-apps preview, so the user can still take screenshots.
+    // Older versions have no such API, so FLAG_SECURE is the only way to hide the preview.
+    private void applySecureRecents(boolean secure) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            setRecentsScreenshotEnabled(!secure);
+        } else if (secure) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         } else {
-            super.onBackPressed();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        if (suppressNextLock) {
-            // We're the ones navigating away (file picker, SAF save, a settings screen, an
-            // external link) — don't count this as "left the app".
-            suppressNextLock = false;
-        } else {
-            awaitingLockCheck = true;
+        // WebView doesn't reliably emit visibilitychange when the app is backgrounded, so tell the
+        // page directly (used for the "new since last visit" marker and the lock grace period).
+        if (pageLoaded && webView != null) {
+            webView.evaluateJavascript("if(typeof ffxOnPause==='function')ffxOnPause();", null);
         }
+        // We may be the ones navigating away (file picker, SAF save, a settings screen, a share
+        // sheet). That only skips the lock if the user comes back quickly; otherwise (share to
+        // WhatsApp, then leave the phone) the app locks as usual.
+        leftForExternal = suppressNextLock;
+        suppressNextLock = false;
+        pausedAt = System.currentTimeMillis();
+        awaitingLockCheck = true;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        boolean quickExternalTrip = leftForExternal && System.currentTimeMillis() - pausedAt < 120000;
+        leftForExternal = false;
+        if (awaitingLockCheck && quickExternalTrip) awaitingLockCheck = false;
         if (awaitingLockCheck) {
             awaitingLockCheck = false;
             // relock() is a JS function in index.html; it decides whether to actually show the
@@ -683,6 +973,9 @@ public class MainActivity extends AppCompatActivity {
             // biometric auth. Guarded with typeof in case this fires before the page finishes
             // its first load.
             webView.evaluateJavascript("if(typeof relock==='function')relock();", null);
+        }
+        if (pageLoaded) {
+            webView.evaluateJavascript("if(typeof onAppResume==='function')onAppResume();", null);
         }
     }
 }

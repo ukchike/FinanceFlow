@@ -7,10 +7,18 @@ import java.util.regex.Pattern;
 /** Pure parser: no Android dependencies. Detections are suggestions, never posted payments. */
 public final class BankAlertParser {
     private static final Pattern MONEY = Pattern.compile(
-        "(\\bNGN|₦|\\bUSD|US\\$|\\$|\\bEUR|€|\\bGBP|£)\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)(?![0-9.,])", Pattern.CASE_INSENSITIVE);
+        "(\\bNGN|₦|\\bN(?=\\s?[0-9])|\\bUSD|US\\$|\\$|\\bEUR|€|\\bGBP|£)\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)(?![0-9A-Za-z]|[.,][0-9])", Pattern.CASE_INSENSITIVE);
+    // "5,000.00 NGN" / "5000 naira"
+    private static final Pattern MONEY_AFTER = Pattern.compile(
+        "(?<![0-9.,A-Za-z])([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(NGN|naira)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern VALID = Pattern.compile("(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]{1,2})?");
-    private static final Pattern CREDIT = Pattern.compile("\\b(?:credited|credit alert|credit|inflow|deposit received|received from)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern DEBIT = Pattern.compile("\\b(?:debited|debit alert|debit|purchase|withdrawn|withdrawal|sent to|outflow|paid to)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CREDIT = Pattern.compile("\\b(?:credited|credit alert|credit|inflow|deposit received|received from|you (?:have )?received|money in|reversal)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CR = Pattern.compile("(?<![A-Za-z])(?:CR|Cr)(?![A-Za-z])");
+    private static final Pattern DR = Pattern.compile("(?<![A-Za-z])(?:DR|Dr)(?![A-Za-z.])");
+    private static final Pattern DEBIT = Pattern.compile("\\b(?:debited|debit alert|debit|purchase|withdrawn|withdrawal|sent to|outflow|paid to|money out|you (?:have )?sent|transfer to)\\b", Pattern.CASE_INSENSITIVE);
+    // Adverts that mention money but are not transactions ("get a loan of up to NGN500,000 credited").
+    private static final Pattern PROMO = Pattern.compile("\\b(?:loan offer|get a loan|loans? of up to|up to|win|winner|won|chance|promo|promotion|bonus|cashback|reward|eligible|qualif\\w*|apply now|offer|stand a chance|giveaway|discount)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REAL = Pattern.compile("\\b(?:bal|balance|avail\\w*|ref|reference|session|acct|a/c)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern CONTEXT = Pattern.compile("\\b(?:credited|debited|credit|debit|transaction|transfer|withdrawal|withdrawn|deposit|acct|account|purchase|payment|received|sent|paid|pos|atm|inflow|outflow)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern BALANCE = Pattern.compile("\\b(?:balance|bal|available|ledger balance)\\b\\s*[:=]?\\s*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern REFERENCE = Pattern.compile("\\b(?:reference|ref|session id|transaction id)\\s*[:#=-]?\\s*([A-Za-z0-9_-]{4,80})", Pattern.CASE_INSENSITIVE);
@@ -26,6 +34,7 @@ public final class BankAlertParser {
 
     public static Result parse(String text) {
         if(text==null || !CONTEXT.matcher(text).find())return null;
+        if(PROMO.matcher(text).find() && !REAL.matcher(text).find())return null;
         Matcher matcher=MONEY.matcher(text);
         ArrayList<Double> values=new ArrayList<>();String currency="";
         while(matcher.find()) {
@@ -36,12 +45,24 @@ public final class BankAlertParser {
             double amount;
             try {amount=Double.parseDouble(raw.replace(",",""));}catch(NumberFormatException e){continue;}
             if((Double.isNaN(amount)||Double.isInfinite(amount))||amount<=0)continue;
-            String label=matcher.group(1).toUpperCase();String code=label.equals("₦")||label.equals("NGN")?"NGN":label.equals("€")||label.equals("EUR")?"EUR":label.equals("£")||label.equals("GBP")?"GBP":"USD";
+            String label=matcher.group(1).toUpperCase();String code=label.equals("₦")||label.equals("NGN")||label.equals("N")?"NGN":label.equals("€")||label.equals("EUR")?"EUR":label.equals("£")||label.equals("GBP")?"GBP":"USD";
             if(!currency.isEmpty()&&!currency.equals(code))return null;currency=code;
             if(!values.contains(amount))values.add(amount);
         }
+        Matcher after=MONEY_AFTER.matcher(text);
+        while(after.find()) {
+            String raw=after.group(1);
+            if(!VALID.matcher(raw).matches())continue;
+            String before=text.substring(Math.max(0,after.start()-50),after.start());
+            if(BALANCE.matcher(before).find())continue;
+            double amount;
+            try {amount=Double.parseDouble(raw.replace(",",""));}catch(NumberFormatException e){continue;}
+            if(amount<=0||Double.isInfinite(amount))continue;
+            if(!currency.isEmpty()&&!currency.equals("NGN"))return null;currency="NGN";
+            if(!values.contains(amount))values.add(amount);
+        }
         if(values.isEmpty())return null;
-        boolean credit=CREDIT.matcher(text).find(),debit=DEBIT.matcher(text).find();
+        boolean credit=CREDIT.matcher(text).find()||CR.matcher(text).find(),debit=DEBIT.matcher(text).find()||DR.matcher(text).find();
         String type=credit==debit?"unknown":credit?"income":"expense";
         Matcher ref=REFERENCE.matcher(text);
         return new Result(values.get(0),type,ref.find()?ref.group(1):"",currency,values.size()>1);

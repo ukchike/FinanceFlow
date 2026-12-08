@@ -2,11 +2,21 @@
   'use strict';
   const round=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
   const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  // Parsing dates is the hottest call in the app (every filter/sum touches it), so results are
+  // cached per string; callers get a fresh Date each time because some of them mutate it.
+  const dateCache=new Map();
   function date(value){
-    const m=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if(!m)return null;
-    const d=new Date(+m[1],+m[2]-1,+m[3]);
-    return iso(d)===value?d:null;
+    if(typeof value!=='string')value=String(value||'');
+    let t=dateCache.get(value);
+    if(t===undefined){
+      const m=value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      let d=null;
+      if(m){d=new Date(+m[1],+m[2]-1,+m[3]);if(iso(d)!==value)d=null;}
+      t=d?d.getTime():null;
+      if(dateCache.size>20000)dateCache.clear();
+      dateCache.set(value,t);
+    }
+    return t===null?null:new Date(t);
   }
   function nextDue(value,frequency,anchor){
     const d=date(value),a=date(anchor||value);
