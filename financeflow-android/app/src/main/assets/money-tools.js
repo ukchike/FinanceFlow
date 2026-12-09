@@ -1979,7 +1979,8 @@ const ffxWeekStart=()=>({mon:1,sun:0,sat:6}[ffxPref("weekStart","mon")]??1);
 function ffxCalHeader(){const n=["S","M","T","W","T","F","S"],w=ffxWeekStart();return Array.from({length:7},(_,i)=>`<div>${n[(w+i)%7]}</div>`).join("");}
 const ffxNumLocale=l=>({us:"en-US",eu:"de-DE",fr:"fr-FR"}[ffxPref("numFmt","")]||l);
 const ffxBillLead=()=>{const v=Number(ffxPref("billLead",3));return v>=1&&v<=14?v:3;};
-const ffxBackupDays=()=>{const v=Number(ffxPref("backupDays",30));return v>=0&&v<=365?v:30;};
+// Web installs (iPhone) can lose data if iOS clears site storage, so remind weekly by default.
+const ffxBackupDays=()=>{const d=(typeof appFlavor!=="undefined"&&appFlavor==="web")?7:30;const v=Number(ffxPref("backupDays",d));return v>=0&&v<=365?v:d;};
 let ffxHiddenAt=0;
 function ffxLockGraceActive(){const g=Number(ffxPref("lockGrace",0));return g>0&&ffxHiddenAt>0&&Date.now()-ffxHiddenAt<g*60000;}
 function ffxPrefChanged(k,v){ffxSetPref(k,v);haptic("light");if(k==="weekStart"||k==="numFmt")render();if(settingsOpen)renderSettings();if(k==="billLead"&&remindersEnabled)syncUpcomingBills();}

@@ -1,0 +1,44 @@
+name: Deploy web app (iPhone)
+
+# Publishes the installable web app (dist-web/, built from the same files as the Android app) to
+# GitHub Pages. One-time setup: repo Settings > Pages > Build and deployment > Source: "GitHub Actions".
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'financeflow-android/app/src/main/assets/**'
+      - 'web/**'
+      - 'scripts/build-web.mjs'
+      - '.github/workflows/deploy-web.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: node --test tests/*.test.cjs
+      - name: Build web app
+        run: node scripts/build-web.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-web
+      - id: deployment
+        uses: actions/deploy-pages@v4

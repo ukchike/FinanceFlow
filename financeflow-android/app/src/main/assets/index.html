@@ -769,7 +769,7 @@ function groupSplits(list){
 let pinChangeOpen=false;
 let hiddenDefaultCats={expense:[],income:[]}; // default category names hidden after being renamed
 let bankAlertsEnabled=false; // Feature: auto-detect bank transactions from notifications
-let appFlavor="full"; // "full" (Bank Alerts available) or "standard" (no notification access at all); detected from the native bridge
+let appFlavor=window.Android?"full":"web"; // "full" (Bank Alerts available), "standard" (no notification access) or "web" (iPhone / browser install); detected from the native bridge
 let selectMode=false,selectedTxIds=new Set(); // Transactions multi-select for bulk edit
 let homeChartMode="week"; // Daily income/expense trend card: week or month view
 // "networth" used to be one bundled Home section (balance card + account deck + net worth
@@ -1965,7 +1965,7 @@ function settingsItemSub(id){
   if(id==="categories")return"Rename, add & organize";
   if(id==="appearance")return(theme==="dark"?"Dark":"Light")+" · "+accentColor.n+" accent";
   if(id==="security")return(biometricEnabled?"Biometric on":"")+(biometricEnabled&&pinHash?" · ":"")+(pinHash?"PIN set":"")||"No lock set";
-  if(id==="notifications")return appFlavor!=="full"?"Not in this build":bankAlertsEnabled?"Auto-detect on":"Auto-detect off";
+  if(id==="notifications")return appFlavor==="web"?"Android only":appFlavor!=="full"?"Not in this build":bankAlertsEnabled?"Auto-detect on":"Auto-detect off";
   if(id==="recurring")return recurring.length+" scheduled";
   if(id==="backup")return"Export, import, reset";
   if(id==="about")return"App & developer info";
@@ -2076,7 +2076,13 @@ function renderSettings(){
     </div>`;
   }
   if(settingsTab==="notifications"&&appFlavor!=="full"){
-    body=`<div class="st-section">
+    body=appFlavor==="web"?`<div class="st-section">
+      <span class="st-label">Auto-Detect Bank Transactions</span>
+      <div class="card" style="margin:0">
+        <div class="fz12 fw6 mb6">&#128241; Android only</div>
+        <div class="fz10 muted">Reading bank alerts needs the Android app: iPhones don't let apps read other apps' notifications. Add bank debits by typing them (e.g. “5k fuel cash”) or by importing your bank statement.</div>
+      </div>
+    </div>`:`<div class="st-section">
       <span class="st-label">Auto-Detect Bank Transactions</span>
       <div class="card" style="margin:0">
         <div class="fz12 fw6 mb6">&#128274; Not included in this build</div>
@@ -2766,10 +2772,13 @@ function saveOrDownload(filename,content,mime){
     window.Android.saveFile(filename,content,mime,"onSaveResult");
   }else{
     const blob=new Blob([content],{type:mime});
-    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=filename;a.click();
-    showToast("💾 Downloaded "+filename,"green");
+    // iPhone/iPad (web install): the share sheet lets people "Save to Files", Drive or WhatsApp.
+    try{const file=new File([blob],filename,{type:mime});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:filename}).then(()=>window.onSaveResult(true)).catch(e=>{if(e&&e.name==="AbortError")window.onSaveResult(false);else ffDownload(blob,filename);});return;}}catch(e){}
+    ffDownload(blob,filename);
   }
 }
+function ffDownload(blob,filename){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},4000);showToast("💾 Downloaded "+filename,"green");}
 let _backupSavePending=false;
 function markBackupDone(){appStorage.setItem("ffd_lastbackup",String(Date.now()));notifications=notifications.filter(n=>n.type!=="backup");persistNotifs();updateNotifBadge();}
 window.onSaveResult=function(success){
@@ -3700,6 +3709,12 @@ document.addEventListener("click",(e)=>{
 
 if(!prepareSecureStorage()){document.body.innerHTML='<main style="padding:24px"><h1>Records unavailable</h1><p>Encrypted storage could not be opened. Keep this app installed and retain your exported backup. No new records can be entered until storage is recovered.</p></main>';throw Error("Secure storage initialisation stopped");}
 load();try{ffsStart();}catch(e){}
+if(appFlavor==="web"){try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});}catch(e){}}
+// iPhone/iPad in Safari (not yet installed): explain how to install once.
+if(appFlavor==="web"){try{const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  if(ios&&!navigator.standalone&&!appStorage.getItem("ffd_iosinstall")){appStorage.setItem("ffd_iosinstall","1");
+    setTimeout(()=>pushNotif("ios-install","info","Install FinanceFlow on your iPhone","In Safari tap Share (the square with the arrow), then “Add to Home Screen”. It then opens like an app and works offline. Back up weekly from Settings › Backup.",""),1500);
+    setTimeout(()=>showToast("📲 Tip: Share › Add to Home Screen to install","green"),2500);}}catch(e){}}
 initializeFinancialState();
 save();
 processRecurring();

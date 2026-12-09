@@ -10,7 +10,7 @@ let ffsBusy=false,ffsTimer=null,ffsN=0,ffsUI={};
 const ffsSpaces=()=>ffx.spaces||(ffx.spaces=[]);
 const ffsForeign=()=>ffx.foreign||(ffx.foreign={});
 const ffsSpace=id=>ffsSpaces().find(s=>s.id===id);
-const ffsAvailable=()=>{try{return !!(window.Android&&window.Android.syncAvailable?window.Android.syncAvailable():window.FFS_TEST)&&!!(window.crypto&&crypto.subtle);}catch(e){return false;}};
+const ffsAvailable=()=>{try{const net=window.Android?(window.Android.syncAvailable?window.Android.syncAvailable():false):(window.FFS_TEST||location.protocol==="https:");return !!net&&!!(window.crypto&&crypto.subtle);}catch(e){return false;}};
 const ffsMyLabel=()=>(profile&&profile.name&&profile.name.trim())||"Me";
 
 // ── crypto ──
@@ -271,7 +271,7 @@ function ffsSpaceHTML(sp){
   </div>`:""}</div>`;
 }
 function ffsShareHTML(){
-  if(!ffsAvailable())return`<div class="card tac" style="padding:22px"><div style="font-size:34px">👥</div><div class="fz13 fw7 mt8">Sharing needs the Full app</div><div class="fz11 muted mt4">Install the Full version (it has internet access) to share projects and budgets with family.</div></div>`;
+  if(!ffsAvailable())return`<div class="card tac" style="padding:22px"><div style="font-size:34px">👥</div><div class="fz13 fw7 mt8">Sharing needs the Full app (or the web app)</div><div class="fz11 muted mt4">Install the Full version (it has internet access) to share projects and budgets with family.</div></div>`;
   const url=ffx.prefs.syncUrl||"",spaces=ffsSpaces();
   return`<div class="fz11 muted mb10">Share a project or budget with family. Everyone needs FinanceFlow. Entries are end-to-end encrypted — the server can't read them.</div>
   <div class="card mb8"><div class="fz12 fw7 mb6">Sync server</div><input class="inp mb6" id="ffsUrl" value="${esc(url)}" placeholder="https://financeflow-sync.yourname.workers.dev" autocapitalize="off" autocorrect="off" onchange="ffsSetUrl(this.value)"><div class="flex g6"><button class="btn btn-g btn-sm" onclick="ffsSetUrl($('ffsUrl').value);ffsTestUrl()">Test connection</button><span class="fz11 ${ffsUI.test==="ok"?"green":"red"}">${ffsUI.test==="ok"?"✓ Connected":ffsUI.test==="bad"?"✗ Not a FinanceFlow server":ffsUI.test==="…"?"Checking…":""}</span></div><div class="fz10 muted mt6">The owner sets this up once; people you invite get it automatically from the invite.</div></div>
