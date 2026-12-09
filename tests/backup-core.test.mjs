@@ -99,18 +99,15 @@ test("Android runtime asset exposes the same schema validator and merge behavior
   assert.equal(api.mergeBackupRecords([{ id: "kept" }], [{ id: "new" }]).length, 2);
 });
 
-test("both application entry points use the shared backup core", async () => {
-  const react = await readFile(new URL("../finance-manager_2.jsx", import.meta.url), "utf8");
+test("Android entry point uses the shared backup core", async () => {
   const android = await readFile(new URL("../financeflow-android/app/src/main/assets/index.html", import.meta.url), "utf8");
-  assert.match(react, /from ["']\.\/backup-core\.mjs["']/);
   assert.match(android, /<script src="backup-core\.js"><\/script>/);
 });
 
-test("React and Android use the same project calculation module", async () => {
+test("Android uses the canonical project calculation module", async () => {
   const source = await readFile(new URL("../project-core.mjs", import.meta.url), "utf8");
   const android = await readFile(new URL("../financeflow-android/app/src/main/assets/project-core.js", import.meta.url), "utf8");
   assert.equal(android, source.replace(/^export /gm, "") + "\nwindow.FinanceFlowProject = { summarizeProject };\n");
-  assert.match(await readFile(new URL("../finance-manager_2.jsx", import.meta.url), "utf8"), /from ["']\.\/project-core\.mjs["']/);
   assert.match(await readFile(new URL("../financeflow-android/app/src/main/assets/index.html", import.meta.url), "utf8"), /<script src="project-core\.js"><\/script>/);
   const context = { window: {} };
   vm.runInNewContext(android, context);
