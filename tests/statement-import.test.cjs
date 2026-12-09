@@ -307,3 +307,21 @@ test('importing from another app keeps genuinely identical rows',()=>{
   run(`txns=[{id:'e',date:'2026-11-02',accountId:'a',type:'expense',amount:500,description:'coffee'}];`);
   assert.equal(run(`ffxImportPlan([["Date","Amount","Note"],["2026-11-02","-500","Coffee"],["2026-11-02","-500","Coffee"]],{dest:'a'}).items.length`),1);
 });
+test('stats category detail: subcategory shares, filtering, 8 period buckets and period navigation',()=>{
+  const run=app();
+  run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];pMode='month';pDate=new Date(2026,4,15);
+    txns=[{id:'1',date:'2026-05-04',type:'expense',category:'Communication',subcategory:'Data',amount:2500,accountId:'a'},
+          {id:'2',date:'2026-05-02',type:'expense',category:'Communication',subcategory:'Airtime',amount:1000,accountId:'a'},
+          {id:'3',date:'2026-05-01',type:'expense',category:'Communication',subcategory:'Data',amount:10000,accountId:'a'},
+          {id:'4',date:'2026-04-10',type:'expense',category:'Communication',subcategory:'Data',amount:3500,accountId:'a'},
+          {id:'5',date:'2026-05-03',type:'expense',category:'Food',subcategory:'Groceries',amount:999,accountId:'a'},
+          {id:'6',date:'2026-05-03',type:'income',category:'Communication',amount:50,accountId:'a'}];
+    scState={cat:'Communication',type:'expense',sub:null};`);
+  assert.equal(run(`scSum(scTxns('2026-05-01','2026-05-31',null))`),13500);
+  assert.equal(run(`scSum(scTxns('2026-05-01','2026-05-31','Data'))`),12500);
+  assert.equal(run(`scTxns('2026-05-01','2026-05-31','Airtime').length`),1);
+  const b=JSON.parse(run(`JSON.stringify(scBuckets(8).map(x=>[x.label,scSum(scTxns(x.from,x.to,null))]))`));
+  assert.equal(b.length,8);assert.deepEqual(b[7],['May',13500]);assert.deepEqual(b[6],['Apr',3500]);
+  run(`pMode='week';pDate=new Date(2026,4,15);`);
+  assert.equal(run(`scBuckets(8).length`),8);
+});

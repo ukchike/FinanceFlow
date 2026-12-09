@@ -2131,3 +2131,81 @@ function ffxImportCommit(){
   const n=plan.items.length;save();showModal("close");render();haptic("success");
   showUndoToast("📥 Imported "+n+" transaction"+(n===1?"":"s"),()=>{txns=before.txns;accounts=before.accounts;userEC=before.userEC;userIC=before.userIC;save();});
 }
+
+// ── Stats category detail (Money Manager style) ──
+// Tap a category in Stats → full screen with: period arrows, total, subcategory share table
+// (tap one to filter), trend chart over the last 8 periods, and that period's transactions
+// grouped by day. Follows the app's current period.
+let scState=null,scShowAll=false;
+const SC_WD=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function scOpen(cat,type){scState={cat,type:type==="income"?"income":"expense",sub:null};scShowAll=false;scRender();}
+function scClose(){scState=null;const p=$("catPanel");if(p)p.remove();}
+function scPick(sub){if(!scState)return;scState.sub=sub||null;scShowAll=false;scRender();}
+function scNav(dir){if(!scState)return;ffxNavPeriod(dir);scRender();}
+function scTxns(from,to,sub){
+  if(!scState)return[];const{cat,type}=scState;
+  return txns.filter(t=>t.type===type&&t.category===cat&&t.date>=from&&t.date<=to&&(sub===null||sub===undefined||(t.subcategory||"")===sub));
+}
+function scSum(list){return list.reduce((s,t)=>FinanceCore.round(s+ffxPA(t)),0);}
+// The 8 periods ending at the selected one, oldest first.
+function scBuckets(n){
+  const mode=["week","month","quarter","year"].includes(pMode)?pMode:"month",out=[];
+  const base=new Date(getRangeFor(mode,pDate).start);
+  for(let k=n-1;k>=0;k--){
+    const d=new Date(base);
+    if(mode==="week")d.setDate(d.getDate()-7*k);else if(mode==="month")d.setMonth(d.getMonth()-k);else if(mode==="quarter")d.setMonth(d.getMonth()-3*k);else d.setFullYear(d.getFullYear()-k);
+    const r=getRangeFor(mode,d),e=FinanceCore.date(r.endStr)||new Date(r.end);
+    const label=mode==="week"?e.getDate()+"/"+(e.getMonth()+1):mode==="month"?MO[e.getMonth()]:mode==="quarter"?"Q"+(Math.floor(e.getMonth()/3)+1)+" "+String(e.getFullYear()).slice(2):String(e.getFullYear());
+    out.push({label,from:r.startStr,to:r.endStr});
+  }
+  return out;
+}
+function scNiceMax(v){if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v))),m=v/p;return(m<=1?1:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p;}
+function scChartSVG(color){
+  const{cat,type,sub}=scState,b=scBuckets(8),pts=b.map(x=>({label:x.label,val:scSum(scTxns(x.from,x.to,sub))}));
+  const W=360,H=190,padL=44,padR=14,padT=14,padB=26,max=scNiceMax(Math.max(...pts.map(p=>p.val)));
+  const xOf=i=>padL+i*((W-padL-padR)/(pts.length-1)),yOf=v=>padT+(1-v/max)*(H-padT-padB);
+  const ticks=[0,max/2,max].map(v=>`<line x1="${padL}" y1="${yOf(v).toFixed(1)}" x2="${W-padR}" y2="${yOf(v).toFixed(1)}" style="stroke:var(--border)"/><text x="${padL-6}" y="${(yOf(v)+3).toFixed(1)}" font-size="9.5" text-anchor="end" style="fill:var(--muted)">${esc(fmtK(v).replace(currency.symbol,""))}</text>`).join("");
+  const path=pts.map((p,i)=>(i?"L":"M")+xOf(i).toFixed(1)+","+yOf(p.val).toFixed(1)).join(" ");
+  const dots=pts.map((p,i)=>`<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(p.val).toFixed(1)}" r="${i===pts.length-1?4.5:3}" style="fill:${color}"/>`).join("");
+  const labels=pts.map((p,i)=>`<text x="${xOf(i).toFixed(1)}" y="${H-8}" font-size="9.5" text-anchor="middle" style="fill:${i===pts.length-1?"var(--text)":"var(--muted)"}">${esc(p.label)}</text>`).join("");
+  const last=pts[pts.length-1],tip=last.val>0?`<text x="${Math.min(xOf(pts.length-1),W-padR-2).toFixed(1)}" y="${(yOf(last.val)-9).toFixed(1)}" font-size="10" font-weight="700" text-anchor="end" style="fill:var(--text)">${esc(fmtK(last.val))}</text>`:"";
+  return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Trend over the last 8 periods">${ticks}<path d="${path}" fill="none" style="stroke:${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>${dots}${labels}${tip}</svg>`;
+}
+function scRender(){
+  if(!scState)return;
+  const{cat,type,sub}=scState,r=getRangeFor(pMode,pDate),color=clr(cat),isExp=type==="expense";
+  const all=scTxns(r.startStr,r.endStr,null),total=scSum(all);
+  // subcategory table
+  const subMap={};all.forEach(t=>{const k=t.subcategory||"";subMap[k]=FinanceCore.round((subMap[k]||0)+ffxPA(t));});
+  const subs=Object.entries(subMap).sort((a,b)=>b[1]-a[1]);
+  if(sub!==null&&!(sub in subMap)){scState.sub=null;}
+  const cur=scState.sub,list=scTxns(r.startStr,r.endStr,cur),curTotal=scSum(list);
+  const pctOf=v=>total>0?Math.round(v/total*100):0,nm=k=>k||"No subcategory";
+  const row=(k,label,v,sel)=>`<button class="sc-row ${sel?"sel":""}" onclick="scPick(${k===null?"null":`'${escJs(k)}'`})" aria-pressed="${sel}"><span class="sc-n ellip">${esc(label)}</span><span class="sc-p">${pctOf(v)}%</span><span class="sc-v">${fmt(v)}</span></button>`;
+  const table=`<div class="sc-table">${row(null,"All",total,cur===null)}${subs.map(([k,v])=>row(k,nm(k),v,cur===k)).join("")}</div>`;
+  // transactions grouped by day
+  const sorted=list.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));
+  const shown=scShowAll?sorted:sorted.slice(0,150),days=[],byDay={};
+  shown.forEach(t=>{if(!byDay[t.date]){byDay[t.date]=[];days.push(t.date);}byDay[t.date].push(t);});
+  const amtCls=isExp?"red":"green";
+  const dayHTML=days.map(d=>{
+    const dt=FinanceCore.date(d),wd=dt?dt.getDay():0,items=byDay[d],dayTotal=scSum(items);
+    return`<div class="sc-day"><div class="sc-dh"><span class="sc-dn">${d.slice(8)}</span><span class="sc-wd ${wd===6?"sat":wd===0?"sun":""}">${SC_WD[wd]}</span><span class="sc-dm">${d.slice(5,7)}.${d.slice(0,4)}</span><span class="sc-dt ${amtCls}">${fmt(dayTotal)}</span></div>${items.map(t=>`<button class="sc-tx" onclick="showModal('edit','${escJs(t.id)}')"><span class="sc-tc"><span>${esc(t.category)}</span><small>${esc(t.subcategory||"")}</small></span><span class="sc-tm"><b class="ellip">${esc(t.description&&t.description!==t.category?t.description:accName(t.accountId))}</b><small class="ellip">${t.description&&t.description!==t.category?esc(accName(t.accountId)):""}${t.tags&&t.tags.length?(t.description&&t.description!==t.category?" · ":"")+esc(t.tags.join(", ")):""}</small></span><span class="sc-ta ${amtCls}">${fmt(ffxPA(t))}</span></button>`).join("")}</div>`;
+  }).join("");
+  const label=ffxPeriodLabel(pMode,pDate),canNav=pMode!=="all";
+  const title=cur!==null?nm(cur):cat;
+  let p=$("catPanel");if(!p){p=document.createElement("div");p.id="catPanel";document.body.appendChild(p);}
+  const keep=p.querySelector(".sc-scroll")?.scrollTop||0;
+  p.innerHTML=`<div class="settings-panel" style="z-index:203"><div class="sc-wrap">
+    <div class="sc-hdr"><button class="sc-back" onclick="scClose()" aria-label="Back">&#8592;</button><div class="sc-title ellip">${cur!==null?`<small>${esc(cat)} ›</small> `:""}${esc(title)}</div>
+      <div class="sc-per">${canNav?`<button onclick="scNav(-1)" aria-label="Previous period">&#9664;</button>`:""}<span>${esc(label)}</span>${canNav?`<button onclick="scNav(1)" aria-label="Next period">&#9654;</button>`:""}</div></div>
+    <div class="sc-scroll">
+      <div class="sc-total"><small>${isExp?"Total spent":"Total received"}</small><b class="${amtCls}">${fmt(curTotal)}</b><span>${list.length} transaction${list.length===1?"":"s"}</span></div>
+      ${all.length?table:`<div class="empty-state" style="padding:26px 16px"><div class="empty-ic">${catIcon(cat)}</div><div class="fz12 fw7">Nothing in ${esc(label)}</div><div class="fz11 muted mt4">Use ◀ ▶ to look at another period.</div></div>`}
+      <div class="sc-chart"><div class="fz10 muted mb4">Last 8 ${pMode==="week"?"weeks":pMode==="quarter"?"quarters":pMode==="year"?"years":"months"}${cur!==null?" · "+esc(nm(cur)):""}</div>${scChartSVG(color)}</div>
+      ${dayHTML||""}${!scShowAll&&sorted.length>150?`<button class="btn btn-g w100 mt8" style="justify-content:center" onclick="scShowAll=true;scRender()">Show all ${sorted.length}</button>`:""}
+      <div style="height:30px"></div>
+    </div></div></div>`;
+  const sc=p.querySelector(".sc-scroll");if(sc)sc.scrollTop=keep;
+}
