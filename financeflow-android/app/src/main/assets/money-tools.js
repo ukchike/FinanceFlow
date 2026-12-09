@@ -1683,9 +1683,9 @@ function ffxBudFilter(k){ffxState.budFilter=ffxState.budFilter===k?"":k;haptic("
 function ffxBudgetCard(x,i){
   const {b,P}=x,bp=b.period||"month",base=budgetBaseLimit(b),col=ffxStateColor(P.state,P.spent);
   const isRollup=!(b.limit>0)&&(b.subs||[]).reduce((s,y)=>s+(y.limit||0),0)>0,isE=exCats["b_"+b.id],hs=b.subs&&b.subs.length>0;
-  const sub=hs&&isE?`<div class="exp-cat-subs" style="margin-top:10px;padding:8px 0 0 0;border-top:1px solid var(--border)">${b.subs.map(s=>{const ss=getSpent(bp,pDate,b.cat,s.name),sp=s.limit>0?ss/s.limit:0,so=s.limit>0&&ss>s.limit,st=so?"over":P.cur&&sp>P.frac+0.10?"ahead":"ok",sc=ffxStateColor(st,ss);return`<div class="mb8"><div class="flex-b fz10"><span class="muted">${esc(s.name)}</span><span><span style="color:${sc}">${fmtK(ss)}</span> / ${fmtK(s.limit)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,sp*100)}%;background:${sc}"></div></div></div>`;}).join("")}</div>`:"";
+  const sub=hs&&isE?`<div class="exp-cat-subs" style="margin-top:10px;padding:8px 0 0 0;border-top:1px solid var(--border)">${b.subs.map(s=>{const ss=getSpent(bp,pDate,b.cat,s.name),sp=s.limit>0?ss/s.limit:0,so=s.limit>0&&ss>s.limit,st=so?"over":P.cur&&sp>P.frac+0.10?"ahead":"ok",sc=ffxStateColor(st,ss);return`<div class="mb8" style="cursor:pointer" role="button" tabindex="0" onclick="event.stopPropagation();scOpen('${escJs(b.cat)}','expense','${escJs(s.name)}','${bp}')"><div class="flex-b fz10"><span class="muted">${esc(s.name)} ›</span><span><span style="color:${sc}">${fmtK(ss)}</span> / ${fmtK(s.limit)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,sp*100)}%;background:${sc}"></div></div></div>`;}).join("")}</div>`:"";
   const paceLine=!P.cur?"":P.state==="over"?`<span class="red fw7">▲ Over budget</span>`:P.state==="ahead"?`<span class="warn fw7">▲ Ahead of pace</span>${P.projected?` · on course for ${fmtK(P.projected)}`:""}`:`<span class="green fw7">✓ On pace</span>${P.perDay>0?` · ${fmtK(P.perDay)}/day for ${P.daysLeft} day${P.daysLeft===1?"":"s"}`:""}`;
-  return`<div class="card anim-card ffx-bcard ${P.state}" style="animation-delay:${i*45}ms"><div class="flex-b" style="cursor:pointer" onclick="toggleCat('b_${b.id}')"><div class="flex g6" style="min-width:0"><div class="cat-dot" style="background:${clr(b.cat)}"></div><span class="fw7 fz13 ellip">${esc(b.cat)}</span><span class="rec-badge">${PERIOD_LABELS[bp]}</span>${b.rollover?`<span class="rec-badge" title="Carry starts ${esc(b.rolloverStart||"")}">&#8635;</span>`:""}<span class="fz10 muted">${hs?isE?"&#9650;":"&#9660;":""}</span></div><div class="flex g6"><button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="event.stopPropagation();viewBudgetTx('${escJs(b.cat)}')" title="View transactions" aria-label="View ${esc(b.cat)} transactions">&#128269;</button><button class="ffx-limit" onclick="event.stopPropagation();ffxEditBudget('${escJs(b.id)}')" aria-label="Edit ${esc(b.cat)} budget">${base>0?fmt(P.eff):"Set limit"} ✎</button></div></div>
+  return`<div class="card anim-card ffx-bcard ${P.state}" style="animation-delay:${i*45}ms"><div class="flex-b" style="cursor:pointer" onclick="scOpen('${escJs(b.cat)}','expense',null,'${bp}')" role="button" tabindex="0" aria-label="Show ${esc(b.cat)} transactions"><div class="flex g6" style="min-width:0"><div class="cat-dot" style="background:${clr(b.cat)}"></div><span class="fw7 fz13 ellip">${esc(b.cat)}</span><span class="rec-badge">${PERIOD_LABELS[bp]}</span>${b.rollover?`<span class="rec-badge" title="Carry starts ${esc(b.rolloverStart||"")}">&#8635;</span>`:""}${hs?`<button class="sc-chev" onclick="event.stopPropagation();toggleCat('b_${b.id}')" aria-label="${isE?"Hide":"Show"} subcategory limits" aria-expanded="${isE?"true":"false"}">${isE?"&#9650;":"&#9660;"}</button>`:""}</div><div class="flex g6"><button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="event.stopPropagation();viewBudgetTx('${escJs(b.cat)}')" title="View transactions" aria-label="View ${esc(b.cat)} transactions">&#128269;</button><button class="ffx-limit" onclick="event.stopPropagation();ffxEditBudget('${escJs(b.id)}')" aria-label="Edit ${esc(b.cat)} budget">${base>0?fmt(P.eff):"Set limit"} ✎</button></div></div>
     ${base>0?`<div class="flex-b fz10 muted mt4 mb4"><span style="color:${col}">${fmt(P.spent)} spent</span><span>${Math.round(P.pct)}% · ${P.state==="over"?"Over "+fmtK(P.spent-P.eff):fmtK(P.eff-P.spent)+" left"}</span></div><div class="bar-track ffx-bt"><div class="bar-fill" style="width:${Math.min(100,P.pct)}%;background:${col};height:100%"></div>${P.cur&&P.frac<1?`<i class="ffx-tick" style="left:${P.frac*100}%" title="Where you'd be if spending were even"></i>`:""}</div>${paceLine?`<div class="fz10 mt6">${paceLine}</div>`:""}${isRollup?`<div class="fz9 muted mt4">Total of ${b.subs.length} subcategory limit${b.subs.length>1?"s":""} below</div>`:""}`:`<div class="fz10 muted mt4 mb4">${fmt(P.spent)} spent · no limit set</div>`}${sub}</div>`;
 }
 function ffxBudgetSummaryHTML(items){
@@ -2139,10 +2139,15 @@ function ffxImportCommit(){
 // grouped by day. Follows the app's current period.
 let scState=null,scShowAll=false;
 const SC_WD=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-function scOpen(cat,type){scState={cat,type:type==="income"?"income":"expense",sub:null};scShowAll=false;scRender();}
+function scOpen(cat,type,sub,mode){scState={cat,type:type==="income"?"income":"expense",sub:sub===undefined?null:sub,mode:mode||null,date:new Date(pDate)};scShowAll=false;scRender();}
+const scM=()=>scState&&scState.mode||pMode,scD=()=>scState&&scState.mode?scState.date:pDate;
 function scClose(){scState=null;const p=$("catPanel");if(p)p.remove();}
 function scPick(sub){if(!scState)return;scState.sub=sub||null;scShowAll=false;scRender();}
-function scNav(dir){if(!scState)return;ffxNavPeriod(dir);scRender();}
+function scNav(dir){if(!scState)return;
+  if(!scState.mode){ffxNavPeriod(dir);scRender();return;}
+  const m=scState.mode,d=new Date(getRangeFor(m,scState.date).start);
+  if(m==="week")d.setDate(d.getDate()+7*dir);else if(m==="month")d.setMonth(d.getMonth()+dir);else if(m==="quarter")d.setMonth(d.getMonth()+3*dir);else d.setFullYear(d.getFullYear()+dir);
+  scState.date=d;scRender();}
 function scTxns(from,to,sub){
   if(!scState)return[];const{cat,type}=scState;
   return txns.filter(t=>t.type===type&&t.category===cat&&t.date>=from&&t.date<=to&&(sub===null||sub===undefined||(t.subcategory||"")===sub));
@@ -2150,8 +2155,8 @@ function scTxns(from,to,sub){
 function scSum(list){return list.reduce((s,t)=>FinanceCore.round(s+ffxPA(t)),0);}
 // The 8 periods ending at the selected one, oldest first.
 function scBuckets(n){
-  const mode=["week","month","quarter","year"].includes(pMode)?pMode:"month",out=[];
-  const base=new Date(getRangeFor(mode,pDate).start);
+  const mode=["week","month","quarter","year"].includes(scM())?scM():"month",out=[];
+  const base=new Date(getRangeFor(mode,scD()).start);
   for(let k=n-1;k>=0;k--){
     const d=new Date(base);
     if(mode==="week")d.setDate(d.getDate()-7*k);else if(mode==="month")d.setMonth(d.getMonth()-k);else if(mode==="quarter")d.setMonth(d.getMonth()-3*k);else d.setFullYear(d.getFullYear()-k);
@@ -2175,7 +2180,7 @@ function scChartSVG(color){
 }
 function scRender(){
   if(!scState)return;
-  const{cat,type,sub}=scState,r=getRangeFor(pMode,pDate),color=clr(cat),isExp=type==="expense";
+  const{cat,type,sub}=scState,r=getRangeFor(scM(),scD()),color=clr(cat),isExp=type==="expense";
   const all=scTxns(r.startStr,r.endStr,null),total=scSum(all);
   // subcategory table
   const subMap={};all.forEach(t=>{const k=t.subcategory||"";subMap[k]=FinanceCore.round((subMap[k]||0)+ffxPA(t));});
@@ -2194,7 +2199,7 @@ function scRender(){
     const dt=FinanceCore.date(d),wd=dt?dt.getDay():0,items=byDay[d],dayTotal=scSum(items);
     return`<div class="sc-day"><div class="sc-dh"><span class="sc-dn">${d.slice(8)}</span><span class="sc-wd ${wd===6?"sat":wd===0?"sun":""}">${SC_WD[wd]}</span><span class="sc-dm">${d.slice(5,7)}.${d.slice(0,4)}</span><span class="sc-dt ${amtCls}">${fmt(dayTotal)}</span></div>${items.map(t=>`<button class="sc-tx" onclick="showModal('edit','${escJs(t.id)}')"><span class="sc-tc"><span>${esc(t.category)}</span><small>${esc(t.subcategory||"")}</small></span><span class="sc-tm"><b class="ellip">${esc(t.description&&t.description!==t.category?t.description:accName(t.accountId))}</b><small class="ellip">${t.description&&t.description!==t.category?esc(accName(t.accountId)):""}${t.tags&&t.tags.length?(t.description&&t.description!==t.category?" · ":"")+esc(t.tags.join(", ")):""}</small></span><span class="sc-ta ${amtCls}">${fmt(ffxPA(t))}</span></button>`).join("")}</div>`;
   }).join("");
-  const label=ffxPeriodLabel(pMode,pDate),canNav=pMode!=="all";
+  const label=ffxPeriodLabel(scM(),scD()),canNav=scM()!=="all";
   const title=cur!==null?nm(cur):cat;
   let p=$("catPanel");if(!p){p=document.createElement("div");p.id="catPanel";document.body.appendChild(p);}
   const keep=p.querySelector(".sc-scroll")?.scrollTop||0;
@@ -2204,7 +2209,7 @@ function scRender(){
     <div class="sc-scroll">
       <div class="sc-total"><small>${isExp?"Total spent":"Total received"}</small><b class="${amtCls}">${fmt(curTotal)}</b><span>${list.length} transaction${list.length===1?"":"s"}</span></div>
       ${all.length?table:`<div class="empty-state" style="padding:26px 16px"><div class="empty-ic">${catIcon(cat)}</div><div class="fz12 fw7">Nothing in ${esc(label)}</div><div class="fz11 muted mt4">Use ◀ ▶ to look at another period.</div></div>`}
-      <div class="sc-chart"><div class="fz10 muted mb4">Last 8 ${pMode==="week"?"weeks":pMode==="quarter"?"quarters":pMode==="year"?"years":"months"}${cur!==null?" · "+esc(nm(cur)):""}</div>${scChartSVG(color)}</div>
+      <div class="sc-chart"><div class="fz10 muted mb4">Last 8 ${scM()==="week"?"weeks":scM()==="quarter"?"quarters":scM()==="year"?"years":"months"}${cur!==null?" · "+esc(nm(cur)):""}</div>${scChartSVG(color)}</div>
       ${dayHTML||""}${!scShowAll&&sorted.length>150?`<button class="btn btn-g w100 mt8" style="justify-content:center" onclick="scShowAll=true;scRender()">Show all ${sorted.length}</button>`:""}
       <div style="height:30px"></div>
     </div></div></div>`;

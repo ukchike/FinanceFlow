@@ -1402,7 +1402,7 @@ function goTo(v){
 }
 function viewSubTx(cat,sub){closePP();fCat=cat;fType="all";fAcc="all";search=sub;V="transactions";render();}
 // Budget "details" and donut slices open the category detail screen for the current period.
-function viewBudgetTx(cat){closePP();scOpen(cat,"expense");}
+function viewBudgetTx(cat){closePP();const b=budgets.find(x=>x.cat===cat);scOpen(cat,"expense",null,b&&b.period&&b.period!==pMode?b.period:null);}
 // Everything in the selected period, ignoring the Transactions tab's category/type/account/
 // search filters. Home, Stats and Budgets must use this: those filters belong to the
 // Transactions screen, and letting them through made the dashboard silently report totals for

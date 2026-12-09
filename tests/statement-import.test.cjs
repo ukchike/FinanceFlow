@@ -325,3 +325,16 @@ test('stats category detail: subcategory shares, filtering, 8 period buckets and
   run(`pMode='week';pDate=new Date(2026,4,15);`);
   assert.equal(run(`scBuckets(8).length`),8);
 });
+test('budget detail uses the budget\'s own period (weekly) and can open on a subcategory',()=>{
+  const run=app();
+  run(`accounts=[{id:'x',name:'Cash',currency:'NGN'}];pMode='month';pDate=new Date(2026,11,9);scRender=()=>{};
+    txns=[{id:'a',date:'2026-12-08',type:'expense',category:'Transportation',subcategory:'Work',amount:700,accountId:'x'},
+          {id:'b',date:'2026-12-01',type:'expense',category:'Transportation',subcategory:'Work',amount:900,accountId:'x'}];
+    scOpen('Transportation','expense','Work','week');`);
+  assert.equal(run(`scM()`),'week');assert.equal(run(`scState.sub`),'Work');
+  const r=run(`(()=>{const r=getRangeFor(scM(),scD());return scSum(scTxns(r.startStr,r.endStr,scState.sub));})()`);
+  assert.equal(r,700,'only this week');
+  run(`scNav(-1);`);
+  assert.equal(run(`(()=>{const r=getRangeFor(scM(),scD());return scSum(scTxns(r.startStr,r.endStr,null));})()`),900,'previous week');
+  run(`scOpen('Transportation','expense');`);assert.equal(run(`scM()`),'month');
+});
