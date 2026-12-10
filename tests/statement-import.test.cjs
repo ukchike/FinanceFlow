@@ -338,3 +338,15 @@ test('budget detail uses the budget\'s own period (weekly) and can open on a sub
   assert.equal(run(`(()=>{const r=getRangeFor(scM(),scD());return scSum(scTxns(r.startStr,r.endStr,null));})()`),900,'previous week');
   run(`scOpen('Transportation','expense');`);assert.equal(run(`scM()`),'month');
 });
+test('a savings goal turns into a project: budget = target, funding = saved, goal kept but no longer active',()=>{
+  const run=app({accept:true});
+  run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];projects=[];goTo=()=>{};
+    txns=[{id:'s',date:'2026-03-01',type:'expense',category:'Savings',subcategory:'Target Savings',amount:150000,accountId:'a'}];
+    goals=[{id:'g',name:'Wedding',target:900000,saved:50000,createdDate:'2026-01-01',linkCat:'Savings',linkType:'expense',linkSub:'Target Savings',linkFrom:'2026-01-01'}];
+    goalToProject('g');`);
+  assert.equal(run('projects.length'),1);
+  assert.equal(run('projects[0].budget'),900000);
+  assert.equal(run('projects[0].fundedAmount'),200000);
+  assert.equal(run('goals[0].projectId===projects[0].id'),true);
+  assert.equal(run('goals.filter(goalActive).length'),0);
+});

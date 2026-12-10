@@ -2233,18 +2233,21 @@ function goalSheet(id){
   window._gColor=g?g.color:GOAL_COLORS[goals.length%GOAL_COLORS.length];
   const opt=(pre,cats)=>Object.keys(cats).map(c=>`<option value="${pre}|${esc(c)}" ${link===pre+"|"+c?"selected":""}>${esc(c)}</option>`).join("");
   $("modal-container").innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal" onclick="event.stopPropagation()"><div class="modal-handle"></div>
-    <div class="flex-b mb12"><span class="fz16 fw7">${g?"Edit goal":"New goal"}</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')" aria-label="Close">&#10005;</button></div>
+    <div class="flex-b mb4"><span class="fz16 fw7">${g?"Edit savings goal":"New savings goal"}</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')" aria-label="Close">&#10005;</button></div>
+    <div class="fz11 muted mb12">Money you <b>put aside</b> for something. Spending on something big with many costs (a wedding, a build)? That's a <a href="#" onclick="event.preventDefault();showModal('close');goTo('projects');editingProjectId='new';render()" style="color:var(--accent)">project</a>.</div>
     <span class="edit-label">Name</span><input class="inp mb8" id="gName" value="${g?esc(g.name):""}" placeholder="e.g. Rent, New laptop">
     <div class="grid2 mb8" style="gap:8px"><div><span class="edit-label">Target (${esc(currency.symbol)})</span><input class="inp" id="gTarget" inputmode="decimal" oninput="formatAmountInput(this)" value="${g?esc(Number(g.target).toLocaleString("en-US",{maximumFractionDigits:2})):""}"></div>
       <div><span class="edit-label">Target date (optional)</span><input class="inp" type="date" id="gDate" value="${g&&g.targetDate?esc(g.targetDate):""}"></div></div>
-    <span class="edit-label">Count money from (optional)</span>
-    <select class="inp mb6" id="gLink" onchange="goalSubOptions()"><option value="">Nothing — I'll add money by hand</option><optgroup label="Spending put aside">${opt("e",EC)}</optgroup><optgroup label="Income">${opt("i",IC)}</optgroup></select>
+    <span class="edit-label">Count money put aside in (optional)</span>
+    <select class="inp mb6" id="gLink" onchange="goalSubOptions()"><option value="">Nothing — I'll add money by hand</option><optgroup label="Money moved to savings">${opt("e",EC)}</optgroup><optgroup label="Income">${opt("i",IC)}</optgroup></select>
     <div id="gLinkMore" style="${link?"":"display:none"}"><div class="grid2 mb6" style="gap:8px"><div><span class="edit-label">Subcategory</span><select class="inp" id="gSub"></select></div><div><span class="edit-label">Counting from</span><input class="inp" type="date" id="gFrom" value="${esc(g&&g.linkFrom||g&&g.createdDate||ffxToday())}"></div></div>
       <div class="fz10 muted mb8">Every matching entry from that date adds to this goal automatically.</div></div>
     <span class="edit-label">Added by hand (${esc(currency.symbol)})</span><input class="inp mb8" id="gSaved" inputmode="decimal" oninput="formatAmountInput(this)" value="${g?esc(Number(g.saved||0).toLocaleString("en-US",{maximumFractionDigits:2})):"0"}">
     <span class="edit-label">Colour</span><div class="swatch-row mb12" id="gSw">${GOAL_COLORS.map(c=>`<button type="button" class="color-swatch ${window._gColor===c?"sel":""}" style="background:${c}" onclick="window._gColor='${c}';document.querySelectorAll('#gSw .color-swatch').forEach(b=>b.classList.toggle('sel',b.style.background===this.style.background))" aria-label="Colour ${c}"></button>`).join("")}</div>
     ${g?`<div class="fz11 muted mb10">Progress now: <b>${fmt(goalSaved(g))}</b> of ${fmt(g.target)}${g.linkCat?` (${fmt(goalLinked(g))} from ${esc(g.linkCat)}${g.linkSub?" › "+esc(g.linkSub):""})`:""}</div>`:""}
     <button class="btn btn-p w100" style="justify-content:center;padding:13px" onclick="goalSave('${g?escJs(g.id):""}')">${g?"Save":"Create goal"}</button>
+    ${g&&!g.projectId?`<button class="btn btn-g w100 mt8" style="justify-content:center" onclick="goalToProject('${escJs(g.id)}')">📁 Ready to spend? Turn into a project</button>`:""}
+    ${g&&g.projectId?`<div class="msg msg-ok fz11 mt8" style="display:block">Now a project — its spending is tracked there. <a href="#" onclick="event.preventDefault();showModal('close');goTo('projects');selectedProjectId='${escJs(g.projectId)}';render()" style="color:var(--accent)">Open project ›</a></div>`:""}
     ${g?`<button class="btn btn-rd w100 mt8" style="justify-content:center" onclick="showModal('close');deleteGoal('${escJs(g.id)}')">Delete goal</button>`:""}
   </div></div>`;
   goalSubOptions(g&&g.linkSub);
@@ -2313,3 +2316,18 @@ function ffdpRender(){
 document.addEventListener("click",e=>{const el=e.target&&e.target.closest&&e.target.closest('input[type="date"]');if(!el)return;e.preventDefault();ffdpPrepare();ffdpOpen(el);},true);
 document.addEventListener("keydown",e=>{const el=e.target;if(el&&el.matches&&el.matches('input[type="date"]')&&(e.key==="Enter"||e.key===" ")){e.preventDefault();ffdpOpen(el);}},true);
 try{new MutationObserver(()=>ffdpPrepare()).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+
+// Saving is done: the goal becomes a project. The project's budget is the goal's target and the
+// money already saved counts as funding received; the goal is kept (marked "moved") for history.
+function goalToProject(id){
+  const g=goals.find(x=>x.id===id);if(!g)return;
+  const saved=goalSaved(g);
+  if(!confirm(`Turn “${g.name}” into a project?\n\nBudget: ${fmt(g.target)}\nFunding already saved: ${fmt(saved)}\n\nYou'll then add the costs to the project as you pay them. The goal is kept as a record.`))return;
+  const p={id:uid(),name:g.name,description:"Started from a savings goal",budget:Number(g.target)||0,fundedAmount:saved,status:"active",startDate:ffxToday(),createdAt:new Date().toISOString()};
+  if(g.targetDate&&g.targetDate>=p.startDate)p.expectedEndDate=g.targetDate;
+  projects.push(p);g.projectId=p.id;g.movedAt=ffxToday();
+  save();showModal("close");if(typeof settingsOpen!=="undefined"&&settingsOpen)closeSettings();
+  selectedProjectId=p.id;goTo("projects");
+  showToast("📁 “"+g.name+"” is now a project","green");
+}
+const goalActive=g=>!g.projectId;
