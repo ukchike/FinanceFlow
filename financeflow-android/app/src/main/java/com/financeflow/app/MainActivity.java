@@ -152,12 +152,18 @@ public class MainActivity extends AppCompatActivity {
                 if (message.contains("current app PIN")) input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
                 else if (message.toLowerCase().contains("password")) input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 input.setText(defaultValue);
-                new AlertDialog.Builder(MainActivity.this)
-                    .setMessage(message).setView(input)
-                    .setPositiveButton(android.R.string.ok,
+                input.setTextColor(uiText);
+                input.setHintTextColor(uiMuted);
+                android.widget.FrameLayout box = new android.widget.FrameLayout(MainActivity.this);
+                int pad = (int) (22 * getResources().getDisplayMetrics().density);
+                box.setPadding(pad, 0, pad, 0);
+                box.addView(input);
+                showThemed(themedBuilder()
+                    .setMessage(message).setView(box)
+                    .setPositiveButton("OK",
                         (d, w) -> result.confirm(input.getText().toString().trim()))
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
-                    .setOnCancelListener(d -> result.cancel()).show();
+                    .setNegativeButton("Cancel", (d, w) -> result.cancel())
+                    .setOnCancelListener(d -> result.cancel()));
                 return true;
             }
             // The base WebChromeClient silently swallows JS alert()/confirm() dialogs —
@@ -165,24 +171,22 @@ public class MainActivity extends AppCompatActivity {
             // the app does nothing when tapped.
             @Override
             public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-                new AlertDialog.Builder(MainActivity.this)
+                showThemed(themedBuilder()
                     .setMessage(message)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> result.confirm())
+                    .setPositiveButton("OK", (d, w) -> result.confirm())
                     .setOnCancelListener(d -> result.confirm())
-                    .setCancelable(false)
-                    .show();
+                    .setCancelable(false));
                 return true;
             }
 
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-                new AlertDialog.Builder(MainActivity.this)
+                showThemed(themedBuilder()
                     .setMessage(message)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> result.confirm())
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
+                    .setPositiveButton("OK", (d, w) -> result.confirm())
+                    .setNegativeButton("Cancel", (d, w) -> result.cancel())
                     .setOnCancelListener(d -> result.cancel())
-                    .setCancelable(true)
-                    .show();
+                    .setCancelable(true));
                 return true;
             }
 
@@ -357,7 +361,49 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    // Dialog colours follow the app's theme (sent from JS whenever the theme/accent changes) so
+    // alert/confirm/prompt dialogs look like the rest of FinanceFlow instead of stock Android.
+    private volatile int uiBg = 0xFF161616, uiText = 0xFFF2F2F5, uiMuted = 0xFF9AA0AA, uiAccent = 0xFF22C55E;
+    private volatile boolean uiDark = true;
+
+    private AlertDialog.Builder themedBuilder() {
+        return new AlertDialog.Builder(this, uiDark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    private AlertDialog showThemed(AlertDialog.Builder b) {
+        AlertDialog d = b.create();
+        d.setOnShowListener(x -> {
+            try {
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setColor(uiBg);
+                bg.setCornerRadius(24 * getResources().getDisplayMetrics().density);
+                if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(bg, (int) (20 * getResources().getDisplayMetrics().density)));
+                android.widget.TextView msg = d.findViewById(android.R.id.message);
+                if (msg != null) { msg.setTextColor(uiText); msg.setTextSize(16); msg.setLineSpacing(0, 1.15f); }
+                for (int which : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
+                    android.widget.Button btn = d.getButton(which);
+                    if (btn == null) continue;
+                    btn.setAllCaps(false);
+                    btn.setTextSize(15);
+                    btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    btn.setTextColor(which == AlertDialog.BUTTON_POSITIVE ? uiAccent : uiMuted);
+                }
+            } catch (Exception ignored) { }
+        });
+        d.show();
+        return d;
+    }
+
     private class AndroidBridge {
+        @JavascriptInterface
+        public void setUiColors(String bg, String text, String muted, String accent, boolean dark) {
+            try { uiBg = android.graphics.Color.parseColor(bg); } catch (Exception ignored) { }
+            try { uiText = android.graphics.Color.parseColor(text); } catch (Exception ignored) { }
+            try { uiMuted = android.graphics.Color.parseColor(muted); } catch (Exception ignored) { }
+            try { uiAccent = android.graphics.Color.parseColor(accent); } catch (Exception ignored) { }
+            uiDark = dark;
+        }
+
         @JavascriptInterface
         public String getAppVersion() {
             return BuildConfig.VERSION_NAME + " · " + (ClaudeAssistant.AVAILABLE ? "Full" : "Standard");

@@ -604,14 +604,14 @@ function challengeCheckIn(goalId){
   const g=goals.find(x=>x.id===goalId);if(!g||!g.challenge)return;const st=ffxChallengeStep(g);
   if((g.challenge.checkins||[]).includes(st.key))return showToast("Already saved for "+st.label,"warn");
   g.challenge.checkins=g.challenge.checkins||[];g.challenge.checkins.push(st.key);g.saved=FinanceCore.round(Number(g.saved||0)+st.amount);
-  save();ffxRender();render();showToast("💰 "+fmt(st.amount)+" saved to "+g.name+(g.saved>=g.target?" — goal reached! 🎉":""),"green");
+  save();ffxRender();render();showToast("💰 "+fmt(st.amount)+" saved to "+g.name+(goalSaved(g)>=g.target?" — goal reached! 🎉":""),"green");
 }
 function stopChallenge(goalId){const g=goals.find(x=>x.id===goalId);if(!g||!confirm("Stop this challenge? Money already saved stays in the goal."))return;delete g.challenge;save();ffxRender();render();}
 function ffxChallengesHTML(){
   if(!goals.length)return`<div class="empty-state"><div class="empty-ic">🎯</div><div class="fz13 fw7">Create a savings goal first</div><div class="fz11 muted mt4 mb12">Challenges are attached to a goal, so every check-in moves it forward.</div><button class="btn btn-p btn-sm" onclick="closeTools();openSettings('goals')">+ New goal</button></div>`;
   return`<div class="msg msg-ok fz11 mb12" style="display:block">Pick a goal and a challenge. Each check-in adds the amount to the goal — move the actual money into savings when you check in.</div>`+goals.map(g=>{
-    const c=g.challenge,pct=g.target>0?Math.min(100,g.saved/g.target*100):0;
-    if(!c)return`<div class="card"><div class="flex-b mb8"><div class="fz13 fw7">${esc(g.name)}</div><div class="fz11 muted">${fmtK(g.saved)} / ${fmtK(g.target)}</div></div>
+    const c=g.challenge,pct=g.target>0?Math.min(100,goalSaved(g)/g.target*100):0;
+    if(!c)return`<div class="card"><div class="flex-b mb8"><div class="fz13 fw7">${esc(g.name)}</div><div class="fz11 muted">${fmtK(goalSaved(g))} / ${fmtK(g.target)}</div></div>
       <div class="grid2" style="gap:8px"><select class="inp" id="chType_${esc(g.id)}">${Object.entries(FFX_CHALLENGES).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join("")}</select><input class="inp" id="chUnit_${esc(g.id)}" inputmode="decimal" placeholder="Amount e.g. 1,000"></div>
       <div class="fz10 muted mt6">52-week with ₦1,000 saves ${fmt(1378000)} in a year.</div><button class="btn btn-p btn-sm mt8" onclick="startChallenge('${escJs(g.id)}')">Start challenge</button></div>`;
     const st=ffxChallengeStep(g),done=(c.checkins||[]).includes(st.key),streak=ffxStreak(g);
@@ -730,7 +730,7 @@ function ffxScanNotifications(){
   try{const f=ffxForecast(30);if(f.low.v<0)pushNotif("fc:"+today.slice(0,7)+":"+f.low.date.slice(0,7),"forecast","Your balance may run low",`At your usual spending it could dip to ${fmt(f.low.v)} around ${fmtD(f.low.date)}`,"tool:forecast");}catch(e){}
   const st=ffxStreak2();if(st.streak>=2&&!st.thisWeek&&new Date().getDay()>=5)pushNotif("streak:"+ffxWeekKey(today),"challenge",`Keep your ${st.streak}-week streak`,"Log at least one transaction this week to keep it going","");
   if(st.repairable)pushNotif("streakfix:"+st.prev,"challenge",`Your ${st.before}-week streak broke`,"You can repair it once a month — tap to open Home","");
-  goals.forEach(g=>{if(!g.challenge||g.saved>=g.target)return;const st=ffxChallengeStep(g);if(!(g.challenge.checkins||[]).includes(st.key)&&(g.challenge.type==="daily"?new Date().getHours()>=18:new Date().getDay()>=5||new Date().getDay()===0))pushNotif(`chal:${g.id}:${st.key}`,"challenge",`Keep your ${FFX_CHALLENGES[g.challenge.type].label} going`,`Save ${fmt(st.amount)} to ${g.name} for ${st.label}`,"tool:challenges");});
+  goals.forEach(g=>{if(!g.challenge||goalSaved(g)>=g.target)return;const st=ffxChallengeStep(g);if(!(g.challenge.checkins||[]).includes(st.key)&&(g.challenge.type==="daily"?new Date().getHours()>=18:new Date().getDay()>=5||new Date().getDay()===0))pushNotif(`chal:${g.id}:${st.key}`,"challenge",`Keep your ${FFX_CHALLENGES[g.challenge.type].label} going`,`Save ${fmt(st.amount)} to ${g.name} for ${st.label}`,"tool:challenges");});
 }
 
 // ════════════════ UX layer: privacy, haptics, pacing, one-tap entry, favourites,
@@ -857,7 +857,7 @@ function ffxReviewHTML(){
   const l=ffxReviewList();
   if(!l.length)return`<div class="empty-state"><div class="empty-ic">✅</div><div class="fz13 fw7">All caught up</div><div class="fz11 muted mt4">Imported statements and quick-adds land here so you can check their categories in one go.</div></div>`;
   return`<div class="flex-b mb12"><div class="fz11 muted">${l.length} to check · tap a suggestion to fix the category, or confirm</div><button class="btn btn-g btn-sm" onclick="reviewConfirmAll()">Confirm all</button></div>`+
-  l.slice(0,60).map(t=>{const sug=ffxCatSuggestions(t);return`<div class="card ffx-review"><div class="flex-b"><div class="flex g8" style="min-width:0"><div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="min-width:0"><div class="fz13 fw7 ellip">${esc(t.description||t.category)}</div><div class="fz10 muted">${fmtD(t.date)} · ${esc(accName(t.accountId))}${t.source?" · "+esc(t.source):""}</div></div></div><div class="fz13 fw8 ${t.type==="income"?"green":"red"}">${t.type==="income"?"+":"-"}${fmtTxn(t)}</div></div>
+  l.slice(0,60).map(t=>{const sug=ffxCatSuggestions(t);return`<div class="card ffx-review"><div class="flex-b" style="cursor:pointer" onclick="showModal('edit','${escJs(t.id)}')" role="button" tabindex="0" aria-label="Edit ${esc(t.description||t.category)}"><div class="flex g8" style="min-width:0"><div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="min-width:0"><div class="fz13 fw7 ellip">${esc(t.description||t.category)}</div><div class="fz10 muted">${fmtD(t.date)} · ${esc(accName(t.accountId))}${t.source?" · "+esc(t.source):""}</div></div></div><div class="fz13 fw8 ${t.type==="income"?"green":"red"}">${t.type==="income"?"+":"-"}${fmtTxn(t)}</div></div>
     <div class="ffx-sugs"><span class="ffx-sug cur">${catIcon(t.category)} ${esc(t.subcategory?t.category+" / "+t.subcategory:t.category)}</span>${sug.map(([c,s])=>`<button class="ffx-sug" onclick="reviewSetCat('${escJs(t.id)}','${escJs(c)}','${escJs(s)}')">${catIcon(c)} ${esc(s||c)}</button>`).join("")}</div>
     <div class="flex g6 mt10"><button class="btn btn-p btn-sm" onclick="reviewConfirm('${escJs(t.id)}')">✓ Looks right</button><button class="btn btn-g btn-sm" onclick="showModal('edit','${escJs(t.id)}')">Edit</button></div></div>`;}).join("");
 }
@@ -1171,7 +1171,7 @@ function ffxAiContext(){
     accounts:accounts.map(a=>({id:a.id,name:a.name,currency:a.currency||currency.code,balance:getAccountBalance(a.id)})),
     categories:{expense:getEC(),income:getIC()},
     budgets:budgets.map(b=>({category:b.cat,limit:budgetBaseLimit(b),period:b.period||"month"})),
-    goals:goals.map(g=>({name:g.name,target:g.target,saved:g.saved})),
+    goals:goals.map(g=>({name:g.name,target:g.target,saved:goalSaved(g)})),
     transaction_columns:["id","date","type","amount","category","subcategory","account","description"],
     transactions:list.map(t=>t.type==="transfer"?[t.id,t.date,"transfer",Number(t.amount),"","",accName(t.fromAccountId)+" -> "+accName(t.toAccountId),t.description||""]:[t.id,t.date,t.type,Number(t.amount),t.category,t.subcategory||"",accName(t.accountId),t.description||""])});
 }
@@ -2201,9 +2201,11 @@ function scRender(){
   }).join("");
   const label=ffxPeriodLabel(scM(),scD()),canNav=scM()!=="all";
   const title=cur!==null?nm(cur):cat;
-  let p=$("catPanel");if(!p){p=document.createElement("div");p.id="catPanel";document.body.appendChild(p);}
-  const keep=p.querySelector(".sc-scroll")?.scrollTop||0;
-  p.innerHTML=`<div class="settings-panel" style="z-index:203"><div class="sc-wrap">
+  // The panel shell is created once; later taps only swap its contents, so the open animation
+  // doesn't replay (that replay was the flicker when picking a subcategory or changing period).
+  let p=$("catPanel");if(!p){p=document.createElement("div");p.id="catPanel";p.innerHTML=`<div class="settings-panel" style="z-index:203"><div class="sc-wrap"></div></div>`;document.body.appendChild(p);}
+  const wrap=p.querySelector(".sc-wrap"),keep=p.querySelector(".sc-scroll")?.scrollTop||0;
+  wrap.innerHTML=`
     <div class="sc-hdr"><button class="sc-back" onclick="scClose()" aria-label="Back">&#8592;</button><div class="sc-title ellip">${cur!==null?`<small>${esc(cat)} ›</small> `:""}${esc(title)}</div>
       <div class="sc-per">${canNav?`<button onclick="scNav(-1)" aria-label="Previous period">&#9664;</button>`:""}<span>${esc(label)}</span>${canNav?`<button onclick="scNav(1)" aria-label="Next period">&#9654;</button>`:""}</div></div>
     <div class="sc-scroll">
@@ -2212,6 +2214,102 @@ function scRender(){
       <div class="sc-chart"><div class="fz10 muted mb4">Last 8 ${scM()==="week"?"weeks":scM()==="quarter"?"quarters":scM()==="year"?"years":"months"}${cur!==null?" · "+esc(nm(cur)):""}</div>${scChartSVG(color)}</div>
       ${dayHTML||""}${!scShowAll&&sorted.length>150?`<button class="btn btn-g w100 mt8" style="justify-content:center" onclick="scShowAll=true;scRender()">Show all ${sorted.length}</button>`:""}
       <div style="height:30px"></div>
-    </div></div></div>`;
+    </div>`;
   const sc=p.querySelector(".sc-scroll");if(sc)sc.scrollTop=keep;
 }
+
+// ── Goals: edit sheet + optional link to a category/subcategory ──
+// A goal's progress = money added by hand (g.saved) + matching transactions since g.linkFrom
+// when it is linked to a category (e.g. Savings › Target Savings, or an income like Freelance).
+function goalLinked(g){
+  if(!g||!g.linkCat)return 0;
+  const from=g.linkFrom||g.createdDate||"0000-00-00",type=g.linkType==="income"?"income":"expense";
+  return txns.filter(t=>t.type===type&&t.category===g.linkCat&&(!g.linkSub||t.subcategory===g.linkSub)&&t.date>=from).reduce((s,t)=>FinanceCore.round(s+ffxPA(t)),0);
+}
+function goalSaved(g){return FinanceCore.round(Number(g&&g.saved||0)+goalLinked(g));}
+function goalSheet(id){
+  const g=id?goals.find(x=>x.id===id):null;if(id&&!g)return;
+  const EC=getEC(),IC=getIC(),link=g&&g.linkCat?(g.linkType==="income"?"i":"e")+"|"+g.linkCat:"";
+  window._gColor=g?g.color:GOAL_COLORS[goals.length%GOAL_COLORS.length];
+  const opt=(pre,cats)=>Object.keys(cats).map(c=>`<option value="${pre}|${esc(c)}" ${link===pre+"|"+c?"selected":""}>${esc(c)}</option>`).join("");
+  $("modal-container").innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal" onclick="event.stopPropagation()"><div class="modal-handle"></div>
+    <div class="flex-b mb12"><span class="fz16 fw7">${g?"Edit goal":"New goal"}</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')" aria-label="Close">&#10005;</button></div>
+    <span class="edit-label">Name</span><input class="inp mb8" id="gName" value="${g?esc(g.name):""}" placeholder="e.g. Rent, New laptop">
+    <div class="grid2 mb8" style="gap:8px"><div><span class="edit-label">Target (${esc(currency.symbol)})</span><input class="inp" id="gTarget" inputmode="decimal" oninput="formatAmountInput(this)" value="${g?esc(Number(g.target).toLocaleString("en-US",{maximumFractionDigits:2})):""}"></div>
+      <div><span class="edit-label">Target date (optional)</span><input class="inp" type="date" id="gDate" value="${g&&g.targetDate?esc(g.targetDate):""}"></div></div>
+    <span class="edit-label">Count money from (optional)</span>
+    <select class="inp mb6" id="gLink" onchange="goalSubOptions()"><option value="">Nothing — I'll add money by hand</option><optgroup label="Spending put aside">${opt("e",EC)}</optgroup><optgroup label="Income">${opt("i",IC)}</optgroup></select>
+    <div id="gLinkMore" style="${link?"":"display:none"}"><div class="grid2 mb6" style="gap:8px"><div><span class="edit-label">Subcategory</span><select class="inp" id="gSub"></select></div><div><span class="edit-label">Counting from</span><input class="inp" type="date" id="gFrom" value="${esc(g&&g.linkFrom||g&&g.createdDate||ffxToday())}"></div></div>
+      <div class="fz10 muted mb8">Every matching entry from that date adds to this goal automatically.</div></div>
+    <span class="edit-label">Added by hand (${esc(currency.symbol)})</span><input class="inp mb8" id="gSaved" inputmode="decimal" oninput="formatAmountInput(this)" value="${g?esc(Number(g.saved||0).toLocaleString("en-US",{maximumFractionDigits:2})):"0"}">
+    <span class="edit-label">Colour</span><div class="swatch-row mb12" id="gSw">${GOAL_COLORS.map(c=>`<button type="button" class="color-swatch ${window._gColor===c?"sel":""}" style="background:${c}" onclick="window._gColor='${c}';document.querySelectorAll('#gSw .color-swatch').forEach(b=>b.classList.toggle('sel',b.style.background===this.style.background))" aria-label="Colour ${c}"></button>`).join("")}</div>
+    ${g?`<div class="fz11 muted mb10">Progress now: <b>${fmt(goalSaved(g))}</b> of ${fmt(g.target)}${g.linkCat?` (${fmt(goalLinked(g))} from ${esc(g.linkCat)}${g.linkSub?" › "+esc(g.linkSub):""})`:""}</div>`:""}
+    <button class="btn btn-p w100" style="justify-content:center;padding:13px" onclick="goalSave('${g?escJs(g.id):""}')">${g?"Save":"Create goal"}</button>
+    ${g?`<button class="btn btn-rd w100 mt8" style="justify-content:center" onclick="showModal('close');deleteGoal('${escJs(g.id)}')">Delete goal</button>`:""}
+  </div></div>`;
+  goalSubOptions(g&&g.linkSub);
+}
+function goalSubOptions(cur){
+  const v=$("gLink")?.value||"",more=$("gLinkMore"),sel=$("gSub");if(!sel)return;
+  if(more)more.style.display=v?"":"none";if(!v){sel.innerHTML="";return;}
+  const [pre,...rest]=v.split("|"),cat=rest.join("|"),subs=((pre==="i"?getIC():getEC())[cat]||[]);
+  sel.innerHTML=`<option value="">All of ${esc(cat)}</option>`+subs.map(s=>`<option value="${esc(s)}" ${cur===s?"selected":""}>${esc(s)}</option>`).join("");
+}
+function goalSave(id){
+  const name=($("gName")?.value||"").trim(),target=parseAmount($("gTarget")?.value);
+  if(!name)return alert("Give the goal a name.");if(!(target>0))return alert("Enter a target amount.");
+  const link=$("gLink")?.value||"",[pre,...rest]=link.split("|");
+  let g=id?goals.find(x=>x.id===id):null;
+  if(!g){g={id:uid(),saved:0,createdDate:ffxToday()};goals.push(g);}
+  g.name=name;g.target=target;g.color=window._gColor||g.color||GOAL_COLORS[0];
+  const d=$("gDate")?.value;if(d)g.targetDate=d;else delete g.targetDate;
+  g.saved=parseAmount($("gSaved")?.value);
+  if(link){g.linkCat=rest.join("|");g.linkType=pre==="i"?"income":"expense";g.linkSub=$("gSub")?.value||"";g.linkFrom=$("gFrom")?.value||g.createdDate||ffxToday();}
+  else{delete g.linkCat;delete g.linkType;delete g.linkSub;delete g.linkFrom;}
+  save();showModal("close");render();if(typeof settingsOpen!=="undefined"&&settingsOpen)render();
+  showToast(id?"✓ Goal updated":"🏆 Goal created","green");
+  if(goalSaved(g)>=g.target)showToast("🎉 Goal reached: "+g.name+"!","green");
+}
+
+// ── App-styled date picker ──
+// Every <input type="date"> is made read-only (so Android's grey system calendar never opens)
+// and a tap opens this calendar in the app's own colours. The input keeps its normal
+// YYYY-MM-DD value and fires input/change events, so existing handlers work unchanged.
+const FFDP_MO=["January","February","March","April","May","June","July","August","September","October","November","December"];
+let _ffdp=null;
+function ffdpPrepare(root){try{(root||document).querySelectorAll('input[type="date"]:not([data-ffdp])').forEach(el=>{el.setAttribute("data-ffdp","1");el.readOnly=true;el.setAttribute("inputmode","none");});}catch(e){}}
+function ffdpOpen(el){
+  if(!el||el.disabled)return;
+  const v=FinanceCore.date(el.value),base=v||new Date();
+  _ffdp={el,sel:v?toLocalISODate(v):"",y:base.getFullYear(),m:base.getMonth(),min:el.min||"",max:el.max||"",clearable:!el.required&&/^(projectEnd|commitDue|debtDue|msDue|gDate|bulkDate)$/.test(el.id)};
+  ffdpRender();
+}
+function ffdpClose(){_ffdp=null;const o=document.getElementById("ffdpOverlay");if(o)o.remove();}
+function ffdpShift(n){if(!_ffdp)return;const d=new Date(_ffdp.y,_ffdp.m+n,1);_ffdp.y=d.getFullYear();_ffdp.m=d.getMonth();ffdpRender();}
+function ffdpPick(iso){if(!_ffdp)return;_ffdp.sel=iso;ffdpRender();}
+function ffdpSet(iso){
+  if(!_ffdp)return;const el=_ffdp.el,val=iso===undefined?_ffdp.sel:iso;
+  if(val!==""&&!val)return;
+  el.value=val;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+  ffdpClose();haptic&&haptic("light");
+}
+function ffdpRender(){
+  if(!_ffdp)return;const{y,m,sel,min,max}=_ffdp,today=ffxToday();
+  const first=new Date(y,m,1).getDay(),days=new Date(y,m+1,0).getDate(),selD=FinanceCore.date(sel);
+  const iso=d=>y+"-"+String(m+1).padStart(2,"0")+"-"+String(d).padStart(2,"0");
+  let cells="";for(let i=0;i<first;i++)cells+=`<span></span>`;
+  for(let d=1;d<=days;d++){const s=iso(d),off=(min&&s<min)||(max&&s>max);
+    cells+=`<button type="button" class="ffdp-d ${s===sel?"sel":""} ${s===today?"today":""}" ${off?"disabled":""} onclick="ffdpPick('${s}')" aria-label="${d} ${FFDP_MO[m]} ${y}" aria-pressed="${s===sel}">${d}</button>`;}
+  const head=selD?selD.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}):"No date";
+  let o=document.getElementById("ffdpOverlay");
+  if(!o){o=document.createElement("div");o.id="ffdpOverlay";document.body.appendChild(o);
+    o.innerHTML=`<div class="modal-bg" style="z-index:280;align-items:center" onclick="ffdpClose()"><div class="ffdp" onclick="event.stopPropagation()" role="dialog" aria-label="Choose a date"></div></div>`;}
+  o.querySelector(".ffdp").innerHTML=`<div class="ffdp-top"><div class="ffdp-y">${selD?selD.getFullYear():y}</div><div class="ffdp-h">${esc(head)}</div></div>
+    <div class="ffdp-nav"><button type="button" onclick="ffdpShift(-1)" aria-label="Previous month">&#8249;</button><span>${FFDP_MO[m]} ${y}</span><button type="button" onclick="ffdpShift(1)" aria-label="Next month">&#8250;</button></div>
+    <div class="ffdp-wd">${["S","M","T","W","T","F","S"].map(x=>`<span>${x}</span>`).join("")}</div>
+    <div class="ffdp-grid">${cells}</div>
+    <div class="ffdp-act"><button type="button" class="btn btn-g btn-sm" onclick="ffdpSet('${today}')">Today</button>${_ffdp.clearable&&_ffdp.el.value?`<button type="button" class="btn btn-g btn-sm" onclick="ffdpSet('')">Clear</button>`:""}<span style="flex:1"></span><button type="button" class="btn btn-g" onclick="ffdpClose()">Cancel</button><button type="button" class="btn btn-p" onclick="ffdpSet()" ${sel?"":"disabled"}>Set</button></div>`;
+}
+document.addEventListener("click",e=>{const el=e.target&&e.target.closest&&e.target.closest('input[type="date"]');if(!el)return;e.preventDefault();ffdpPrepare();ffdpOpen(el);},true);
+document.addEventListener("keydown",e=>{const el=e.target;if(el&&el.matches&&el.matches('input[type="date"]')&&(e.key==="Enter"||e.key===" ")){e.preventDefault();ffdpOpen(el);}},true);
+try{new MutationObserver(()=>ffdpPrepare()).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}

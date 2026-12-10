@@ -591,6 +591,8 @@ input,select,textarea{font-size:max(16px,1em)}
 @media(max-width:340px){.hdr .tx-count{display:none}}
 /* Stats category detail */
 #catPanel .settings-panel{background:var(--bg)}
+#catPanel .settings-panel{animation:fadeIn .15s}
+#catPanel .anim-card,#catPanel .anim-pop{animation:none!important}
 .sc-wrap{display:flex;flex-direction:column;width:100%;height:100%;max-width:640px;margin:0 auto;background:var(--bg)}
 .sc-hdr{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface2);flex-shrink:0;padding-top:max(10px,env(safe-area-inset-top,0px))}
 .sc-back{width:38px;height:38px;border-radius:12px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:18px;cursor:pointer}
@@ -615,6 +617,18 @@ input,select,textarea{font-size:max(16px,1em)}
 .sc-tm{display:grid;min-width:0;font-size:13px}.sc-tm small{font-size:10.5px;color:var(--muted)}
 .sc-ta{font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
 .sc-chev{border:none;background:none;color:var(--muted);font-size:11px;padding:8px 6px;margin:-8px -6px -8px 0;cursor:pointer}
+/* app date picker */
+.ffdp{width:min(92vw,360px);background:var(--card);border:1px solid var(--border);border-radius:22px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.5);animation:fadeIn .15s}
+.ffdp-top{background:rgba(var(--accent-rgb),.14);padding:16px 20px 14px}.ffdp-y{font-size:13px;color:var(--muted);font-weight:600}.ffdp-h{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:2px}
+.ffdp-nav{display:flex;align-items:center;justify-content:space-between;padding:10px 10px 4px}.ffdp-nav span{font-weight:700;font-size:14px}
+.ffdp-nav button{width:40px;height:40px;border-radius:12px;border:none;background:none;color:var(--text);font-size:24px;cursor:pointer}
+.ffdp-wd,.ffdp-grid{display:grid;grid-template-columns:repeat(7,1fr);padding:0 10px;text-align:center}
+.ffdp-wd span{font-size:11px;color:var(--muted);font-weight:700;padding:6px 0}
+.ffdp-d{height:40px;margin:2px;border-radius:50%;border:none;background:none;color:var(--text);font:inherit;font-size:14px;cursor:pointer}
+.ffdp-d:disabled{opacity:.3}.ffdp-d.today{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--accent);font-weight:700}
+.ffdp-d.sel{background:var(--accent);color:#fff;font-weight:800;box-shadow:none}
+.ffdp-act{display:flex;gap:6px;align-items:center;padding:10px 12px 14px;flex-wrap:wrap}
+input[type="date"][data-ffdp]{cursor:pointer;caret-color:transparent}
 </style>
 </head>
 <body>
@@ -988,8 +1002,13 @@ function calcDone(){
 function closeCalc(){const ov=document.getElementById("pickerOverlay");if(ov)ov.innerHTML="";}
 // Only the display text updates per keypress (not the whole overlay) — rebuilding the
 // whole modal on every digit was restarting its fade-in animation, causing a visible blink.
+// "12500+3000*2" -> "12,500 + 3,000 × 2": thousands separators while typing, readable operators.
+function calcPretty(expr){
+  return String(expr).replace(/\d+(\.\d*)?/g,m=>{const[i,d]=m.split(".");return i.replace(/\B(?=(\d{3})+(?!\d))/g,",")+(d!==undefined?"."+d:"");})
+    .replace(/\*/g," × ").replace(/\//g," ÷ ").replace(/\+/g," + ").replace(/(\d|\.)-/g,"$1 − ");
+}
 function updateCalcDisplay(){
-  const disp=$("calcDisp");if(disp)disp.textContent=currency.symbol+(_calcExpr||"0");
+  const disp=$("calcDisp");if(disp)disp.textContent=currency.symbol+calcPretty(_calcExpr||"0");
   const resultPreview=/[+\-*/]$/.test(_calcExpr)||!_calcExpr?null:safeEval(_calcExpr);
   const prev=$("calcPreview");
   if(prev){
@@ -1185,8 +1204,19 @@ function load(){
   if(appFlavor==="full"&&window.Android&&window.Android.setBankAlertsEnabled)window.Android.setBankAlertsEnabled(bankAlertsEnabled);
   if(remindersEnabled&&window.Android&&window.Android.scheduleReminders){window.Android.scheduleReminders();syncUpcomingBills();}
 }
-function applyTheme(){document.documentElement.setAttribute("data-theme",theme);const mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",theme==="light"?"#e9ebef":"#000000");ffxApplyAutoAccent();applyAccent();}
-function applyAccent(){document.documentElement.style.setProperty("--accent",accentColor.h);document.documentElement.style.setProperty("--accent-rgb",accentColor.rgb);}
+// Send the app's current colours to Android so system dialogs (confirm/alert/prompt) match.
+function ffSendUiColors(){
+  try{if(!(window.Android&&window.Android.setUiColors))return;
+    const cs=getComputedStyle(document.documentElement),get=n=>cs.getPropertyValue(n).trim();
+    const hex=c=>{c=String(c||"").trim();if(/^#[0-9a-f]{6}$/i.test(c))return c;const m=c.match(/rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/i);return m?"#"+[m[1],m[2],m[3]].map(x=>(+x).toString(16).padStart(2,"0")).join(""):"";};
+    const probe=document.createElement("i");probe.style.cssText="position:absolute;visibility:hidden";document.body.appendChild(probe);
+    const res=v=>{probe.style.color=v;return hex(getComputedStyle(probe).color);};
+    const bg=res("var(--card)"),tx=res("var(--text)"),mu=res("var(--muted)"),ac=res("var(--accent)");probe.remove();
+    window.Android.setUiColors(bg||"#161616",tx||"#f2f2f5",mu||"#9aa0aa",ac||"#22c55e",document.documentElement.getAttribute("data-theme")!=="light");
+  }catch(e){}
+}
+function applyTheme(){setTimeout(ffSendUiColors,0);document.documentElement.setAttribute("data-theme",theme);const mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",theme==="light"?"#e9ebef":"#000000");ffxApplyAutoAccent();applyAccent();}
+function applyAccent(){setTimeout(()=>{try{ffSendUiColors();}catch(e){}},0);document.documentElement.style.setProperty("--accent",accentColor.h);document.documentElement.style.setProperty("--accent-rgb",accentColor.rgb);}
 function setAccentColor(hex){const found=ACCENT_COLORS.find(c=>c.h===hex);if(found){accentAuto=false;accentColor=found;applyAccent();save();render();}}
 function toggleTheme(t){theme=t;applyTheme();save();render();}
 function toggleHomeCard(which,on){
@@ -1426,7 +1456,7 @@ function rProjects(){
 
 const FF_ICON_NAMES={"✕":"Close","&#10005;":"Close","×":"Close","🗑":"Delete","🗑️":"Delete","🧮":"Calculator","📋":"Duplicate","✎":"Edit","✏️":"Edit","↑":"Move up","↓":"Move down","◀":"Previous","▶":"Next","🔍":"Details","📷":"Scan receipt","📈":"Forecast","🔄":"Sync"};
 function ffA11yPass(root){
-  try{(root||document).querySelectorAll("[onclick]:not(button):not(a):not(input):not(select):not(label):not([role])").forEach(el=>{el.setAttribute("role","button");if(!el.hasAttribute("tabindex"))el.tabIndex=0;});
+  try{(root||document).querySelectorAll("[onclick]:not(button):not(a):not(input):not(select):not(label):not([role])").forEach(el=>{const oc=el.getAttribute("onclick")||"";if(/^\s*event\.stopPropagation\(\)\s*;?\s*$/.test(oc)||el.classList.contains("modal-bg")||el.classList.contains("settings-panel"))return;el.setAttribute("role","button");if(!el.hasAttribute("tabindex"))el.tabIndex=0;});
     (root||document).querySelectorAll("button:not([aria-label])").forEach(b=>{const t=(b.textContent||"").trim();if(t&&t.length<=3&&!/[A-Za-z0-9]/.test(t)){const n=b.getAttribute("title")||FF_ICON_NAMES[t];if(n)b.setAttribute("aria-label",n);}});}catch(e){}
 }
 if(typeof document!=="undefined"&&document.addEventListener)document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target&&e.target.getAttribute&&e.target.getAttribute("role")==="button"&&e.target.tagName!=="BUTTON"){e.preventDefault();e.target.click();}});
@@ -1764,7 +1794,7 @@ function rDash(f,inc,exp){
     get tools(){return ffxToolsHTML();},
     accounts:accountDeckHTML(tb),
     get networthchart(){return networthChartCardHTML();},
-    goals:goals.length?`<div class="card"><div class="flex-b mb8"><span class="fz12 fw7">&#127942; Goals</span><button class="btn btn-g btn-sm" onclick="openSettings('goals')">Manage</button></div>${goals.slice(0,3).map(g=>{const pct=g.target>0?Math.min((g.saved/g.target)*100,100):0;const reached=g.saved>=g.target;return`<div class="mb8"><div class="flex-b fz10"><span class="fw6">${esc(g.name)}</span><span class="muted">${fmtK(g.saved)}/${fmtK(g.target)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${reached?"var(--green)":g.color}"></div></div></div>`;}).join("")}</div>`:"",
+    goals:goals.length?`<div class="card"><div class="flex-b mb8"><span class="fz12 fw7">&#127942; Goals</span><button class="btn btn-g btn-sm" onclick="openSettings('goals')">Manage</button></div>${goals.slice(0,3).map(g=>{const pct=g.target>0?Math.min((goalSaved(g)/g.target)*100,100):0;const reached=goalSaved(g)>=g.target;return`<div class="mb8" style="cursor:pointer" onclick="goalSheet('${escJs(g.id)}')" role="button" tabindex="0" aria-label="Edit goal ${esc(g.name)}"><div class="flex-b fz10"><span class="fw6">${esc(g.name)}</span><span class="muted">${fmtK(goalSaved(g))}/${fmtK(g.target)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${reached?"var(--green)":g.color}"></div></div></div>`;}).join("")}</div>`:"",
     stats:`<div class="stat-row">
       <div class="stat"><div class="stat-label">Income</div><div class="stat-val green">${fmtK(inc)}</div></div>
       <div class="stat"><div class="stat-label">Expenses</div><div class="stat-val red">${fmtK(exp)}</div></div>
@@ -1877,8 +1907,8 @@ function editGoal(id){const g=goals.find(x=>x.id===id);if(!g)return;g.name=$(`go
 function deleteGoal(id){const idx=goals.findIndex(g=>g.id===id);if(idx<0)return;const removed=goals[idx];goals.splice(idx,1);save();render();showUndoToast("Goal deleted",()=>{goals.splice(idx,0,removed);save();});}
 function goalsManageHTML(){
   return`<span class="st-label">Your Goals</span>
-      ${goals.length?goals.map(g=>{const isE=expandedGoal===g.id;const pct=g.target>0?Math.min((g.saved/g.target)*100,100):0;const reached=g.saved>=g.target;return`<div class="bud-item"><div class="flex-b" onclick="expandedGoal=expandedGoal==='${g.id}'?null:'${g.id}';render()" style="cursor:pointer"><div class="flex g6"><div class="cat-dot" style="background:${g.color}"></div><span class="fw6 fz12">${esc(g.name)}</span>${reached?`<span class="rec-badge">&#127942; Reached</span>`:""}</div><div class="flex g6"><span class="fz11 fw7">${fmtK(g.saved)} / ${fmtK(g.target)}</span><span class="fz11 muted">${isE?"&#9650;":"&#9660;"}</span></div></div>
-      <div class="bar-track mt6"><div class="bar-fill" style="width:${pct}%;background:${reached?"var(--green)":g.color}"></div></div>
+      ${goals.length?goals.map(g=>{const isE=expandedGoal===g.id;const pct=g.target>0?Math.min((goalSaved(g)/g.target)*100,100):0;const reached=goalSaved(g)>=g.target;return`<div class="bud-item"><div class="flex-b" onclick="goalSheet('${escJs(g.id)}')" style="cursor:pointer" role="button" tabindex="0"><div class="flex g6"><div class="cat-dot" style="background:${g.color}"></div><span class="fw6 fz12">${esc(g.name)}</span>${reached?`<span class="rec-badge">&#127942; Reached</span>`:""}</div><div class="flex g6"><span class="fz11 fw7">${fmtK(goalSaved(g))} / ${fmtK(g.target)}</span><span class="fz11 muted">${isE?"&#9650;":"&#9660;"}</span></div></div>
+      <div class="bar-track mt6"><div class="bar-fill" style="width:${pct}%;background:${reached?"var(--green)":g.color}"></div></div>${goalsLinkNote(g)}
       ${isE?`<div class="mt8"><div class="flex g6 mb6"><span class="st-label" style="margin:0;flex:1">Name</span><input class="inp" style="width:155px;font-size:11px" id="goalName_${g.id}" value="${esc(g.name)}"></div><div class="flex g6 mb8"><span class="st-label" style="margin:0;flex:1">Target (${esc(currency.symbol)})</span><input class="inp" style="width:120px;font-size:11px" type="text" inputmode="decimal" id="goalTarget_${g.id}" value="${g.target.toLocaleString('en-US',{maximumFractionDigits:2})}" oninput="formatAmountInput(this)"></div><div class="flex g6 mb8"><input class="inp" style="flex:1;font-size:11px" type="text" inputmode="decimal" id="goalAdd_${g.id}" placeholder="Add funds (${esc(currency.symbol)})" oninput="formatAmountInput(this)"><button class="btn btn-p btn-sm" onclick="addToGoal('${g.id}')">+ Add</button></div><div class="flex g6"><button class="btn btn-p btn-sm" style="flex:1;justify-content:center" onclick="editGoal('${g.id}')">&#10003; Save</button><button class="btn btn-sm btn-rd" onclick="deleteGoal('${g.id}')">&#128465; Delete</button></div></div>`:""}
       </div>`;}).join(""):`<div class="fz11 muted tac" style="padding:12px">No savings goals yet.</div>`}
       <div class="divider"></div>
@@ -1887,6 +1917,8 @@ function goalsManageHTML(){
       <input class="inp mb6" type="text" inputmode="decimal" id="newGoalTarget" value="${esc(draftGoalTarget)}" placeholder="Target amount (${esc(currency.symbol)})" oninput="formatAmountInput(this);draftGoalTarget=this.value">
       <div><span class="edit-label">Color</span><div class="swatch-row mb8">${GOAL_COLORS.map(c=>`<button type="button" class="color-swatch ${newGoalColor===c?"sel":""}" style="background:${c}" onclick="selectGoalColor('${c}')" title="${c}"></button>`).join("")}</div></div>
       <button class="btn btn-p w100" style="justify-content:center" onclick="addGoal()">+ Create Goal</button>`;
+}
+function goalsLinkNote(g){return g.linkCat?`<div class="fz9 muted mt4">🔗 Counts ${g.linkType==="income"?"income":"entries"} in ${esc(g.linkCat)}${g.linkSub?" › "+esc(g.linkSub):""} from ${esc(fmtD(g.linkFrom||g.createdDate))}</div>`:"";
 }
 function rBud(f){
   const hdr=`<div class="flex-b mb10"><span class="fz16 fw7">Budgets</span><div class="flex g6"><button class="btn ${budgetManageOpen?"btn-p":"btn-g"} btn-sm" onclick="toggleBudgetManage()">${budgetManageOpen?"&#10003; Done":"&#43; Add / Edit"}</button><button class="cmp-toggle ${cmpMode?"on":""}" onclick="toggleCmp()">${cmpMode?"&#10005; Close":"&#8596; Compare"}</button></div></div>${budgetManageOpen?`<div class="card">${budgetsManageHTML()}</div>`:""}`;
@@ -2644,8 +2676,8 @@ function scanNotifications(){
   });
   budgets.forEach(b=>{const a=budgetAlertFor(b,now);if(a)pushNotif(a.key,"budget",a.title,a.body,"budgets");});
   goals.forEach(g=>{
-    if(g.target>0&&g.saved>=g.target)pushNotif("goal:"+g.id+":reached","goal","Goal reached: "+g.name,`You saved ${fmt(g.saved)} of ${fmt(g.target)}`,"goals");
-    else if(g.targetDate&&g.targetDate<today)pushNotif("goal:"+g.id+":due:"+g.targetDate,"goal","Goal date passed: "+g.name,`${fmt(Math.max(0,g.target-g.saved))} still to go — update the target date or amount`,"goals");
+    if(g.target>0&&goalSaved(g)>=g.target)pushNotif("goal:"+g.id+":reached","goal","Goal reached: "+g.name,`You saved ${fmt(goalSaved(g))} of ${fmt(g.target)}`,"goals");
+    else if(g.targetDate&&g.targetDate<today)pushNotif("goal:"+g.id+":due:"+g.targetDate,"goal","Goal date passed: "+g.name,`${fmt(Math.max(0,g.target-goalSaved(g)))} still to go — update the target date or amount`,"goals");
   });
   if(appFlavor==="full"&&bankAlertsEnabled){
     const pend=getPendingBankAlerts();
@@ -3157,7 +3189,7 @@ function eSetType(t){
   if(t==="expense"){e.style.cssText="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red)";i.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
   else{i.style.cssText="border:1px solid var(--green);background:rgba(34,197,94,.1);color:var(--green)";e.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
 }
-function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else if(!t.funding)delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();save();showModal("close");render();}
+function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else if(!t.funding)delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();save();showModal("close");render();if(typeof ffxView!=="undefined"&&ffxView){try{ffxRender();}catch(e){}if(ffxView==="review")showToast("✓ Saved and marked as reviewed","green");}if(typeof scState!=="undefined"&&scState)try{scRender();}catch(e){}}
 // Convert between income/expense and transfer while editing, without losing date/amount/description
 function convertToTransfer(id){
   const t=txns.find(x=>x.id===id);if(!t)return;
