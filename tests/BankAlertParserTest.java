@@ -31,6 +31,17 @@ public final class BankAlertParserTest {
         check(BankAlertParser.parse("Get a loan of up to NGN500,000 credited to your account in minutes")==null,"loan advert ignored");
         check(BankAlertParser.parse("Transfer NGN1,000 and win NGN100,000 this week")==null,"promo ignored");
         r=BankAlertParser.parse("Your loan of NGN50,000 has been credited to your account. Bal: NGN60,000");check(r!=null&&r.amount==50000&&r.type.equals("income"),"real loan disbursement kept");
-        System.out.println("Bank-alert parser: 23 checks passed.");
+        // Direction: balance CR/DR is ignored; nearest cue to the amount wins
+        r=BankAlertParser.parse("Acct:**123 Amt:NGN5,000.00 DR Desc:TRF TO ADA Avail Bal:NGN20,000.00 CR");check(r!=null&&r.type.equals("expense"),"GTB debit with balance CR");
+        r=BankAlertParser.parse("Debit Amt:NGN5,000.00 Acc:012**345 Desc:POS PURCHASE Avail Bal:NGN25,000.00CR");check(r!=null&&r.type.equals("expense"),"Access debit with balance CR");
+        r=BankAlertParser.parse("Credit Amt:NGN10,000.00 Acc:012**345 Desc:SALARY Avail Bal:NGN35,000.00CR");check(r!=null&&r.type.equals("income"),"Access credit");
+        r=BankAlertParser.parse("You just sent ₦5,000 to John Doe. Ref: KD123456");check(r!=null&&r.type.equals("expense"),"Kuda sent");
+        r=BankAlertParser.parse("John Doe sent you ₦5,000 into your account");check(r!=null&&r.type.equals("income"),"sent you");
+        r=BankAlertParser.parse("₦2,000.00 has been successfully transferred to Ada Obi from your account");check(r!=null&&r.type.equals("expense"),"Opay transferred to");
+        r=BankAlertParser.parse("Airtime purchase of ₦100.00 on your account was successful");check(r!=null&&r.type.equals("expense"),"airtime purchase");
+        r=BankAlertParser.parse("Payment of NGN 3,500.00 to DSTV from account 0123 successful");check(r!=null&&r.type.equals("expense"),"bill payment");
+        r=BankAlertParser.parse("Refund of NGN1,000.00 has been credited to your account");check(r!=null&&r.type.equals("income"),"refund");
+        r=BankAlertParser.parse("Transaction Alert: NGN4,500.00 paid at SHOPRITE with card ****1234. Bal: NGN50,000.00 CR");check(r!=null&&r.type.equals("expense"),"card payment with balance CR");
+        System.out.println("Bank-alert parser: 33 checks passed.");
     }
 }

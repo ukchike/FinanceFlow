@@ -734,7 +734,17 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public String getPendingBankAlerts() {
-            try{return BankAlertStore.get(MainActivity.this,BankAlertListenerService.KEY_PENDING,"[]");}catch(Exception e){return "[]";}
+            try{
+                // Re-read each saved alert's text with the current parser, so alerts captured by an
+                // older version get today's income/expense guess (the stored copy is left as is).
+                JSONArray list=new JSONArray(BankAlertStore.get(MainActivity.this,BankAlertListenerService.KEY_PENDING,"[]"));
+                for(int i=0;i<list.length();i++){
+                    JSONObject o=list.optJSONObject(i);if(o==null)continue;
+                    BankAlertParser.Result r=BankAlertParser.parse(o.optString("text",""));
+                    if(r!=null&&Math.abs(r.amount-o.optDouble("amount",-1))<0.005){o.put("type",r.type);o.put("parserVersion",3);}
+                }
+                return list.toString();
+            }catch(Exception e){try{return BankAlertStore.get(MainActivity.this,BankAlertListenerService.KEY_PENDING,"[]");}catch(Exception e2){return "[]";}}
         }
 
         @JavascriptInterface

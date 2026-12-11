@@ -85,7 +85,7 @@ public class BankAlertListenerService extends NotificationListenerService {
                 entry.put("id", notificationKey + "_" + when + "_" + combined.hashCode());
                 entry.put("amount", parsed.amount);
                 entry.put("currency", parsed.currency);
-                entry.put("parserVersion", 2);
+                entry.put("parserVersion", 3);
                 entry.put("packageName", pkg);
                 entry.put("reference", parsed.reference);
                 entry.put("amountUncertain", parsed.amountUncertain);

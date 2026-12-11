@@ -2472,7 +2472,7 @@ function confirmBankAlert(idx){
   if(a.text&&$('txDesc')){const bn=document.createElement('div');bn.className='bank-note';bn.id='txBankNote';bn.innerHTML='<div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text"></div><button type="button" class="btn btn-g btn-sm mt4">Use as description</button>';bn.querySelector('.bank-note-text').textContent=a.text;bn.querySelector('button').onclick=()=>{$('txDesc').value=a.text;$('txDesc').focus();};$('txDesc').parentElement.appendChild(bn);}
   if($('txDate')&&a.timestamp)$('txDate').value=toLocalISODate(new Date(a.timestamp));
   setTT(a.type==='income'?'income':'expense');
-  window._bankTypeConfirmed=a.parserVersion===2&&(a.type==='income'||a.type==='expense');
+  window._bankTypeConfirmed=(a.parserVersion===2||a.parserVersion===3)&&(a.type==='income'||a.type==='expense');
   const note=document.createElement('div');note.className='msg msg-err fz11';note.textContent='Verify this notification before recording. Tap Account to confirm its destination. '+(!window._bankTypeConfirmed?'Select Income or Expense explicitly. ':'')+(a.amountUncertain?'Several amounts were found; check the amount. ':'')+'Date is notification date; correct it if necessary. Entry will remain unreconciled.';
   $('txAmt')?.closest('.modal')?.insertBefore(note,$('txAmt').closest('.modal').children[2]);
 }
@@ -3132,7 +3132,7 @@ function showModal(type,id){
     window._skipSplitReset=false;
     const sm=window._txSplitMode;
     mc.innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal modal-lg entry-modal ${sm?'split-entry':''}" onclick="event.stopPropagation()"><div class="modal-handle"></div><div class="flex-b mb16"><span class="fz16 fw7">Add Transaction</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')">&#10005;</button></div>
-    <div class="flex g4 mb14"><button class="btn w100" id="typeExp" style="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red);padding:11px" onclick="setTT('expense')">Expense</button><button class="btn w100" id="typeInc" style="border:1px solid var(--border);color:var(--muted);padding:11px" onclick="setTT('income')">Income</button><button class="btn w100" id="typeTrf" style="border:1px solid var(--border);color:var(--muted);padding:11px" onclick="showModal('transfer')">&#8646; Transfer</button></div>
+    <div class="flex g4 mb14"><button class="btn w100" id="typeExp" style="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red);padding:11px" onclick="setTT('expense')">Expense</button><button class="btn w100" id="typeInc" style="border:1px solid var(--border);color:var(--muted);padding:11px" onclick="setTT('income')">Income</button><button class="btn w100" id="typeTrf" style="border:1px solid var(--border);color:var(--muted);padding:11px" onclick="ffAlertToTransfer()">&#8646; Transfer</button></div>
     <div class="entry-body" style="display:grid;gap:6px">
       <div><span class="edit-label">Date</span><input class="inp" type="date" id="txDate" value="${toLocalISODate(new Date())}"></div>
       <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="txDesc" placeholder="e.g. Grocery run" autocomplete="off" oninput="onDescInput('tx')"><div class="suggest-box" id="txDescSuggest"></div></div>
@@ -3157,6 +3157,7 @@ function showModal(type,id){
   }
 
   if(type==="transfer"){
+    window._tfAlert=null; // set again by ffAlertToTransfer when coming from a bank alert
     if(accounts.length<2){mc.innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal" onclick="event.stopPropagation()"><div class="modal-handle"></div><div class="flex-b mb12"><span class="fz14 fw7">&#8646; Transfer</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')">&#10005;</button></div><div class="fz12 muted tac" style="padding:20px 0">Add a second account first to transfer between accounts.</div></div></div>`;return;}
     window._tfFrom=accounts[0]?.id;window._tfTo=accounts[1]?.id||accounts[0]?.id;
     mc.innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal modal-lg transfer-modal" onclick="event.stopPropagation()"><div class="modal-handle"></div><div class="flex-b mb16"><span class="fz16 fw7">&#8646; Transfer Between Accounts</span><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')">&#10005;</button></div>
@@ -3334,6 +3335,21 @@ function addTx(keepOpen){
 }
 
 // ── ACCOUNT TRANSFERS ──
+// Bank alert being confirmed → user switches to Transfer: open the transfer sheet with the alert's
+// amount, date and narration, and remember the alert so saving the transfer clears it.
+function ffAlertToTransfer(){
+  const id=window._bankAlertId,meta=window._bankAlertMeta;
+  if(!id||!meta){window._tfAlert=null;showModal('transfer');return;}
+  const acc=window._txAcc,isIn=window._txT==="income",amt=parseAmount($("txAmt")?.value)||meta.amount,date=$("txDate")?.value||"";
+  showModal('transfer');
+  window._tfAlert={id,meta};
+  if(accounts.length<2)return;
+  if(acc){if(isIn){window._tfTo=acc;if(window._tfFrom===acc)window._tfFrom=accounts.find(a=>a.id!==acc)?.id;}else{window._tfFrom=acc;if(window._tfTo===acc)window._tfTo=accounts.find(a=>a.id!==acc)?.id;}}
+  if($("tfFromLabel"))$("tfFromLabel").textContent=accName(window._tfFrom);if($("tfToLabel"))$("tfToLabel").textContent=accName(window._tfTo);
+  if($("tfAmt"))setAmountValue("tfAmt",amt);if(date&&$("tfDate"))$("tfDate").value=date;
+  if(meta.text&&$("tfDesc")){const bn=document.createElement("div");bn.className="bank-note";bn.innerHTML='<div class="fz10 muted">🏦 From bank alert — check both accounts</div><div class="fz11 bank-note-text"></div>';bn.querySelector(".bank-note-text").textContent=meta.text;$("tfDesc").parentElement.appendChild(bn);}
+  try{if(typeof updateTfReceived==="function")updateTfReceived();}catch(e){}
+}
 function addTransfer(){
   const a=parseAmount($("tfAmt")?.value);if(!a)return alert("Enter an amount");
   const from=window._tfFrom,to=window._tfTo;
@@ -3343,7 +3359,10 @@ function addTransfer(){
   let values;try{values=transferValues();}catch(e){return alert(e.message);}
   if(!validEntry(a,$("tfDate").value,from))return;
   const t={id:uid(),type:"transfer",date:$("tfDate").value,description:$("tfDesc").value,...values,sentCurrency:accounts.find(x=>x.id===from).currency||currency.code,receivedCurrency:accounts.find(x=>x.id===to).currency||currency.code,fromAccountId:from,toAccountId:to,source:"Manual"};
+  const fromAlert=window._tfAlert;
+  if(fromAlert){t.source="Bank Alert";t.bankAlertId=fromAlert.id;t.cleared=false;if(fromAlert.meta&&fromAlert.meta.text)t.bankNote=String(fromAlert.meta.text).slice(0,500);}
   txns.push(t);save();
+  if(fromAlert){window._tfAlert=null;window._bankAlertId=null;window._bankAlertMeta=null;dismissBankAlert(fromAlert.id);}
   showModal("close");render();
   showToast("⇄ Transferred "+fmt(a)+" "+accName(from)+" → "+accName(to),"green");
 }
