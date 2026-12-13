@@ -105,3 +105,22 @@ test('financial views render without NaN and recurring actions are exposed',()=>
   run(`recurring=[{id:'r',accountId:'n',amount:10,type:'income',category:'Salary',frequency:'monthly',nextDue:toLocalISODate(new Date()),active:true}];settingsOpen=true;settingsTab='recurring';render();`);
   assert.equal(run(`$("settingsPanel").innerHTML.includes('Mark received')`),true);
 });
+
+test('refunds: an expense refund lowers category spend and raises the balance; an income refund does the opposite',()=>{
+  const run=app();
+  run(`accounts=[{id:'a',name:'Bank',currency:'NGN'}];
+    txns=[{id:'1',accountId:'a',date:'2026-05-02',type:'income',category:'Salary',amount:100000},
+          {id:'2',accountId:'a',date:'2026-05-03',type:'expense',category:'Shopping',subcategory:'Clothing',amount:20000},
+          {id:'3',accountId:'a',date:'2026-05-09',type:'expense',category:'Shopping',subcategory:'Clothing',amount:5000,refund:true},
+          {id:'4',accountId:'a',date:'2026-05-10',type:'income',category:'Salary',amount:3000,refund:true}];
+    budgets=[{id:'b',cat:'Shopping',limit:50000,period:'month',subs:[]}];`);
+  assert.equal(run(`getAccountBalance('a')`),100000-20000+5000-3000);
+  assert.equal(run(`getSpent('month',new Date(2026,4,15),'Shopping')`),15000);
+  assert.equal(run(`getSpent('month',new Date(2026,4,15),'Shopping','Clothing')`),15000);
+  assert.equal(run(`txns.filter(t=>t.type==='income').reduce((s,t)=>s+primaryAmount(t),0)`),97000);
+  assert.equal(run(`budgetSpent(budgets[0],'month',new Date(2026,4,15))`),15000);
+  // a category made up only of a refund this period doesn't appear as a chart slice
+  run(`txns.push({id:'5',accountId:'a',date:'2026-05-11',type:'expense',category:'Transport',amount:700,refund:true});`);
+  assert.equal(run(`'Transport' in getCatMap('month',new Date(2026,4,15),'expense').cat`),false);
+  assert.equal(run(`getCatMap('month',new Date(2026,4,15),'expense').cat.Shopping`),15000);
+});

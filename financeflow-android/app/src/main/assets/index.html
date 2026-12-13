@@ -629,6 +629,10 @@ input,select,textarea{font-size:max(16px,1em)}
 .ffdp-d.sel{background:var(--accent);color:#fff;font-weight:800;box-shadow:none}
 .ffdp-act{display:flex;gap:6px;align-items:center;padding:10px 12px 14px;flex-wrap:wrap}
 input[type="date"][data-ffdp]{cursor:pointer;caret-color:transparent}
+.ff-refund{display:flex;align-items:flex-start;gap:10px;margin:2px 0 10px;padding:9px 12px;border:1px dashed var(--border);border-radius:12px;font-size:12px;cursor:pointer}
+.ff-refund input{margin-top:2px;accent-color:var(--accent)}
+.ff-ref-chip{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.ff-ref-chip:has(input:checked){background:rgba(var(--accent-rgb),.18);border-color:var(--accent);color:var(--accent);font-weight:700}
 </style>
 </head>
 <body>
@@ -1264,7 +1268,7 @@ function closePP(){ppOpen=false;ppBOpen=false;}
 function toggleCmp(){if(!cmpMode&&(pMode==="all"||pMode==="custom")){pMode="month";pDate=new Date();}cmpMode=!cmpMode;ppOpen=false;ppBOpen=false;render();}
 function toggleCat(n){exCats[n]=!exCats[n];render();}
 
-function getCatMap(mode,date,type){const range=getRangeFor(mode,date);const cat={},sub={};txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type===type).forEach(t=>{cat[t.category]=FinanceCore.round((cat[t.category]||0)+primaryAmount(t));if(t.subcategory){const k=t.category+"|||"+t.subcategory;sub[k]=FinanceCore.round((sub[k]||0)+primaryAmount(t));}});return{cat,sub};}
+function getCatMap(mode,date,type){const range=getRangeFor(mode,date);const cat={},sub={};txns.filter(t=>t.date>=range.startStr&&t.date<=range.endStr&&t.type===type).forEach(t=>{cat[t.category]=FinanceCore.round((cat[t.category]||0)+primaryAmount(t));if(t.subcategory){const k=t.category+"|||"+t.subcategory;sub[k]=FinanceCore.round((sub[k]||0)+primaryAmount(t));}});for(const k of Object.keys(cat))if(!(cat[k]>0))delete cat[k];for(const k of Object.keys(sub))if(!(sub[k]>0))delete sub[k];return{cat,sub};}
 // Receipt photos are kept as their own storage records ("ffd_rc_<id>") so saving one entry doesn't
 // re-encrypt every image, and a full disk can't block the transaction list. In memory nothing changes.
 let _rcKeys=null;
@@ -1339,7 +1343,11 @@ function tagChipsHTML(tags){return(tags&&tags.length)?tags.map(tag=>`<span class
 function viewTagTx(tag){closePP();fCat="all";fType="all";fAcc="all";search=tag;V="transactions";render();}
 
 // ── ACCOUNT BALANCE HELPERS (income/expense affect one account; transfers move between two) ──
-function primaryAmount(t){if(t.foreign)return Number(t.amount)||0;return FinanceCore.amount(t,accounts,currency.code)??0;}
+// A refund is stored like a normal entry with refund:true. It counts negatively within its type:
+// an expense refund (money back) lowers spending in its category; an income refund (money you
+// returned) lowers income. Balances move the opposite way to a normal entry of that type.
+const ffIn=t=>(t&&t.type==="income")!==!!(t&&t.refund&&t.type!=="transfer");
+function primaryAmount(t){const v=t.foreign?(Number(t.amount)||0):(FinanceCore.amount(t,accounts,currency.code)??0);return t.refund&&t.type!=="transfer"?-v:v;}
 function txnCurrency(t){const a=accounts.find(a=>a.id===(t.accountId||t.fromAccountId));return a?.currency||currency.code;}
 function fmtTxn(t){return t.type==='transfer'?fmtCur(t.amount,txnCurrency(t))+' → '+fmtCur(t.receivedAmount??t.amount,accounts.find(a=>a.id===t.toAccountId)?.currency||currency.code):fmtCur(t.amount,txnCurrency(t));}
 function financialNoticeHTML(){
@@ -1380,7 +1388,7 @@ function getAccountBalance(accId){
       return s;
     }
     if(t.accountId!==accId)return s;
-    return FinanceCore.round(s+(t.type==="income"?Number(t.amount):-Number(t.amount)));
+    return FinanceCore.round(s+(ffIn(t)?Number(t.amount):-Number(t.amount)));
   },0);
 }
 // This account's balance expressed in the app's primary currency. Same-currency accounts pass
@@ -1645,7 +1653,7 @@ function netWorthHistory(months){
       }
       const r=rateOf[t.accountId];
       if(r===null||r===undefined)return s;
-      return FinanceCore.round(s+(t.type==="income"?Number(t.amount):-Number(t.amount))*r);
+      return FinanceCore.round(s+(ffIn(t)?Number(t.amount):-Number(t.amount))*r);
     },0);
     arr.push({label:MO[m],val:bal});
   }
@@ -1846,7 +1854,7 @@ function clearedDotHTML(t){
 function toggleCleared(id){const t=txns.find(x=>x.id===id);if(!t)return;if(t.type==='transfer'){openReconciliation(t.fromAccountId);return;}t.cleared=!t.cleared;save();render();}
 function txRow(t){
   if(t.type==="transfer")return`<div class="tx-row" onclick="showModal('edit','${t.id}')"><div class="tx-icon" style="background:rgba(var(--accent-rgb),.1);color:var(--accent)">&#8646;</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||"Transfer")}</div><div class="fz9 muted">${esc(accName(t.fromAccountId))} &#8594; ${esc(accName(t.toAccountId))}</div></div><div><div class="fz12 fw7 tar accent">${clearedDotHTML(t)}${fmtTxn(t)}</div><div class="fz9 muted tar">${t.date}</div></div></div>`;
-  const acc=accounts.find(a=>a.id===t.accountId);return`<div class="tx-row" onclick="showModal('edit','${t.id}')"><div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||t.category)} ${t.source==="Recurring"?'<span class="rec-badge">&#128257;</span>':""}${t.reversalPending?'<span class="ffx-revbadge">&#9203; reversal</span>':""}${t.receipt?'<span class="rec-badge">&#128247;</span>':""}${t.splitGroupId?'<span class="rec-badge">&#128203; split</span>':""}${tagChipsHTML(t.tags)}</div><div class="fz9 muted">${esc(t.subcategory?t.category+" › "+t.subcategory:t.category)} · ${esc(acc?acc.name:"")}</div></div><div><div class="fz12 fw7 tar ${t.type==="income"?"green":"red"}">${clearedDotHTML(t)}${t.type==="income"?"+":"-"}${fmtTxn(t)}</div><div class="fz9 muted tar">${t.date}</div></div></div>`;
+  const acc=accounts.find(a=>a.id===t.accountId);return`<div class="tx-row" onclick="showModal('edit','${t.id}')"><div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||t.category)} ${t.source==="Recurring"?'<span class="rec-badge">&#128257;</span>':""}${t.refund?'<span class="rec-badge" title="Refund">&#8617; Refund</span>':""}${t.reversalPending?'<span class="ffx-revbadge">&#9203; reversal</span>':""}${t.receipt?'<span class="rec-badge">&#128247;</span>':""}${t.splitGroupId?'<span class="rec-badge">&#128203; split</span>':""}${tagChipsHTML(t.tags)}</div><div class="fz9 muted">${esc(t.subcategory?t.category+" › "+t.subcategory:t.category)} · ${esc(acc?acc.name:"")}</div></div><div><div class="fz12 fw7 tar ${ffIn(t)?"green":"red"}">${clearedDotHTML(t)}${ffIn(t)?"+":"-"}${fmtTxn(t)}</div><div class="fz9 muted tar">${t.date}</div></div></div>`;
 }
 
 // ── STATS ──
@@ -2416,7 +2424,7 @@ function syncWidgetDataRaw(){
     out.budgets=activeBudgets.map(x=>{const sp=budgetSpent(x.b,x.bp,now);return{n:x.b.cat,pct:x.effLimit>0?Math.round(sp/x.effLimit*100):0,t:fmtK(sp)+" / "+fmtK(x.effLimit)};}).sort((a,b)=>b.pct-a.pct).slice(0,4);
     out.accounts=accounts.slice(0,4).map(a=>{const eq=acctPrimaryEquiv(a);return{n:a.name,b:eq===null?"—":fmtK(eq)};});
     const top=[];for(const t of txns){top.push(t);if(top.length>12){top.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));top.length=6;}}top.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));
-    out.recent=top.slice(0,6).map(t=>({n:t.description||t.category||"Entry",c:t.category||"",d:String(t.date||"").slice(5),a:(t.type==="income"?"+":"-")+fmtK(primaryAmount(t)),i:t.type==="income"}));
+    out.recent=top.slice(0,6).map(t=>({n:t.description||t.category||"Entry",c:t.category||"",d:String(t.date||"").slice(5),a:(ffIn(t)?"+":"-")+fmtK(primaryAmount(t)),i:t.type==="income"}));
     window.Android.syncWidgetData(JSON.stringify(out).replace(/\u2060/g,""));
   }catch(e){}
 }
@@ -2472,6 +2480,7 @@ function confirmBankAlert(idx){
   if(a.text&&$('txDesc')){const bn=document.createElement('div');bn.className='bank-note';bn.id='txBankNote';bn.innerHTML='<div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text"></div><button type="button" class="btn btn-g btn-sm mt4">Use as description</button>';bn.querySelector('.bank-note-text').textContent=a.text;bn.querySelector('button').onclick=()=>{$('txDesc').value=a.text;$('txDesc').focus();};$('txDesc').parentElement.appendChild(bn);}
   if($('txDate')&&a.timestamp)$('txDate').value=toLocalISODate(new Date(a.timestamp));
   setTT(a.type==='income'?'income':'expense');
+  if(/\b(refund(ed)?|revers(al|ed))\b/i.test(a.text||'')){setTT('expense');setTimeout(()=>{const r=$('txRefund');if(r){r.checked=true;showToast('↩ Looks like a refund — it will lower spending in that category','green');}},50);}
   window._bankTypeConfirmed=(a.parserVersion===2||a.parserVersion===3)&&(a.type==='income'||a.type==='expense');
   const note=document.createElement('div');note.className='msg msg-err fz11';note.textContent='Verify this notification before recording. Tap Account to confirm its destination. '+(!window._bankTypeConfirmed?'Select Income or Expense explicitly. ':'')+(a.amountUncertain?'Several amounts were found; check the amount. ':'')+'Date is notification date; correct it if necessary. Entry will remain unreconciled.';
   $('txAmt')?.closest('.modal')?.insertBefore(note,$('txAmt').closest('.modal').children[2]);
@@ -3105,6 +3114,7 @@ function showModal(type,id){
     mc.innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal modal-lg entry-modal edit-entry" onclick="event.stopPropagation()"><div class="modal-handle"></div><div class="flex-b mb16"><span class="fz16 fw7">Edit Transaction</span><div class="flex g6"><button class="btn btn-sm btn-g" onclick="duplicateTx('${t.id}')" title="Duplicate">&#128203;</button><button class="btn btn-sm btn-rd" onclick="deleteTx('${t.id}');showModal('close')">&#128465;</button><button class="btn" style="padding:2px;color:var(--muted)" onclick="showModal('close')">&#10005;</button></div></div>${ffxEditExtras(t)}
     <div><span class="edit-label">Type</span><div class="flex g4"><button class="btn w100" id="eExp" style="border:1px solid ${t.type==="expense"?"var(--red)":"var(--border)"};background:${t.type==="expense"?"rgba(239,68,68,.1)":"transparent"};color:${t.type==="expense"?"var(--red)":"var(--muted)"};padding:11px" onclick="eSetType('expense')">Expense</button><button class="btn w100" id="eInc" style="border:1px solid ${t.type==="income"?"var(--green)":"var(--border)"};background:${t.type==="income"?"rgba(34,197,94,.1)":"transparent"};color:${t.type==="income"?"var(--green)":"var(--muted)"};padding:11px" onclick="eSetType('income')">Income</button><button class="btn w100 btn-g" style="padding:11px" onclick="convertToTransfer('${t.id}')">&#8646; Transfer</button></div></div>
     <div class="entry-body" style="display:grid;gap:6px"><div><span class="edit-label">Date</span><input class="inp" type="date" id="eDate" value="${t.date}"></div>
+    <label class="ff-refund"><input type="checkbox" id="eRefund" ${t.refund?"checked":""} onchange="ffRefundHint('e')"><span><b>&#8617; Refund</b> <span class="muted" id="eRefundHint">${t.type==="income"?"Money you returned — lowers income":"Money back — lowers spending in this category"}</span></span></label>
     <div style="position:relative"><span class="edit-label">Description</span><input class="inp" id="eDesc" value="${esc(t.description)}" placeholder="${t.bankNote?"Your own description":""}" autocomplete="off" oninput="onDescInput('e')"><div class="suggest-box" id="eDescSuggest"></div></div>${t.bankNote?`<div class="bank-note"><div class="fz10 muted">🏦 Bank alert said</div><div class="fz11 bank-note-text">${esc(t.bankNote)}</div></div>`:""}
 
     <div><span class="edit-label">Amount</span><div class="flex g6"><input class="inp" type="text" inputmode="decimal" id="eAmt" value="${t.amount.toLocaleString("en-US",{maximumFractionDigits:2})}" oninput="formatAmountInput(this)"><button type="button" class="btn btn-g" style="padding:12px" onclick="openCalc('eAmt')" title="Calculator">&#129518;</button></div></div>
@@ -3183,7 +3193,7 @@ function showModal(type,id){
 
 function toggleRecUI(on){const ui=$("recUI");if(ui)ui.style.display=on?"block":"none";}
 function eSetType(t){
-  window._eType=t;
+  window._eType=t;setTimeout(()=>ffRefundHint("e"),0);
   const EC=getEC(),IC=getIC();const cats=t==="income"?IC:EC;const firstCat=Object.keys(cats)[0]||"";
   window._eCat=firstCat;window._eSub=(cats[firstCat]||[])[0]||"";
   const lbl=$("eCatLabel");if(lbl)lbl.textContent=window._eSub?firstCat+" / "+window._eSub:firstCat;
@@ -3191,7 +3201,7 @@ function eSetType(t){
   if(t==="expense"){e.style.cssText="border:1px solid var(--red);background:rgba(239,68,68,.1);color:var(--red)";i.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
   else{i.style.cssText="border:1px solid var(--green);background:rgba(34,197,94,.1);color:var(--green)";e.style.cssText="border:1px solid var(--border);background:transparent;color:var(--muted)";}
 }
-function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else if(!t.funding)delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();save();showModal("close");render();if(typeof ffxView!=="undefined"&&ffxView){try{ffxRender();}catch(e){}if(ffxView==="review")showToast("✓ Saved and marked as reviewed","green");}if(typeof scState!=="undefined"&&scState)try{scRender();}catch(e){}}
+function saveTx(id){const t=txns.find(x=>x.id===id);if(!t)return;delete t.needsReview;const a=parseAmount($("eAmt")?.value);if(!a)return alert("Enter amount");if(!validEntry(a,$("eDate").value,window._eAcc))return;const financialChanged=t.amount!==a||t.date!==$("eDate").value||t.accountId!==window._eAcc||t.type!==(window._eType||t.type);if(financialChanged)delete t.statementMatches;t.date=$("eDate").value;t.description=$("eDesc").value;t.amount=a;t.type=window._eType||t.type;t.category=window._eCat;t.subcategory=window._eSub||"";t.accountId=window._eAcc;if(t.type==="expense")t.projectId=$("eProject")?.value||"";else if(!t.funding)delete t.projectId;t.receipt=window._eReceipt||null;t.cleared=!financialChanged&&!!$("eCleared")?.checked;t.tags=(window._eTags||[]).slice();if($("eRefund")?.checked&&t.type!=="transfer")t.refund=true;else delete t.refund;save();showModal("close");render();if(typeof ffxView!=="undefined"&&ffxView){try{ffxRender();}catch(e){}if(ffxView==="review")showToast("✓ Saved and marked as reviewed","green");}if(typeof scState!=="undefined"&&scState)try{scRender();}catch(e){}}
 // Convert between income/expense and transfer while editing, without losing date/amount/description
 function convertToTransfer(id){
   const t=txns.find(x=>x.id===id);if(!t)return;
@@ -3212,6 +3222,7 @@ function convertFromTransfer(id,newType){
   delete t.fromAccountId;delete t.toAccountId;delete t.receivedAmount;delete t.exchangeRate;delete t.sentCurrency;delete t.receivedCurrency;delete t.clearedAccountIds;delete t.statementMatches;t.cleared=false;
   save();showModal("edit",id);
 }
+function ffRefundHint(p){const ty=p==="e"?window._eType:window._txT,h=$(p+"RefundHint");if(h)h.textContent=ty==="income"?"Money you returned — lowers income":"Money back — lowers spending in this category";}
 function setTT(t){
   if(window._bankAlertId)window._bankTypeConfirmed=true;
   window._txT=t;
@@ -3309,6 +3320,7 @@ function addTx(keepOpen){
   const newTx={id:uid(),date:$("txDate").value,description:$("txDesc").value,tags:(window._txTags||[]).slice(),amount:a,type:window._txT||"expense",category:window._txCat,subcategory:window._txSub||"",accountId:window._txAcc,projectId:(window._txT||"expense")==="expense"?$("txProject")?.value||"":"",source:"Manual",receipt:window._txReceipt||null,cleared:!!window._txFromBankAlert};
   if(window._ffxFund&&newTx.type==="income"){newTx.projectId=window._ffxFund;newTx.funding=true;}
   if(!validateBankAlertEntry(newTx))return;
+  if($("txRefund")?.checked&&newTx.type!=="transfer")newTx.refund=true;
   if(window._bankAlertId){newTx.source="Bank Alert";newTx.bankAlertId=window._bankAlertId;newTx.externalReference=window._bankAlertMeta?.reference||"";newTx.bankAlertPackage=window._bankAlertMeta?.packageName||"";if(window._bankAlertMeta?.text)newTx.bankNote=String(window._bankAlertMeta.text).slice(0,500);newTx.cleared=false;}
   txns.push(newTx);ffxRememberAccount(newTx.accountId);haptic("success");
   // Feature 2: recurring
@@ -3428,7 +3440,7 @@ function renderRuleCategories(){$('ruleCategories').innerHTML=ruleCategoryFields
 function renderRuleSubcategories(){const cats=$('ruleType').value==='income'?getIC():getEC();$('ruleSub').innerHTML='<option value="">No subcategory</option>'+(cats[$('ruleCat').value]||[]).map(sub=>`<option value="${esc(sub)}">${esc(sub)}</option>`).join('');}
 function addImportRule(){const phrase=$('rulePhrase').value.trim(),type=$('ruleType').value,category=$('ruleCat').value,subcategory=$('ruleSub').value;const cats=type==='income'?getIC():getEC();if(statementDescriptionKey(phrase).length<3)return alert('Use a description phrase of at least 3 characters.');if(!Object.hasOwn(cats,category)||(subcategory&&!(cats[category]||[]).includes(subcategory)))return alert('Choose valid categories.');importRules.push({id:uid(),phrase,type,category,subcategory});save();render();}
 function removeImportRule(index){if(!confirm('Delete this description rule?'))return;importRules.splice(index,1);save();render();}
-function accountEntryAmount(t,id){if(t.type==='transfer')return t.fromAccountId===id?-Number(t.amount):t.toAccountId===id?Number(t.receivedAmount??t.amount):0;return t.accountId===id?(t.type==='income'?Number(t.amount):-Number(t.amount)):0;}
+function accountEntryAmount(t,id){if(t.type==='transfer')return t.fromAccountId===id?-Number(t.amount):t.toAccountId===id?Number(t.receivedAmount??t.amount):0;return t.accountId===id?(ffIn(t)?Number(t.amount):-Number(t.amount)):0;}
 function accountEntryCleared(t,id){return t.type==='transfer'?!!t.cleared||(t.clearedAccountIds||[]).includes(id):!!t.cleared;}
 function setAccountEntryCleared(t,id,value){if(t.type==='transfer'){const all=t.cleared?[t.fromAccountId,t.toAccountId]:[...(t.clearedAccountIds||[])];t.cleared=false;t.clearedAccountIds=value?[...new Set([...all,id])]:all.filter(x=>x!==id);}else t.cleared=value;}
 function reconcileSummary(id,date){const rows=txns.filter(t=>t.date<=date&&(t.accountId===id||t.fromAccountId===id||t.toAccountId===id));return {rows,balance:FinanceCore.round(rows.reduce((n,t)=>n+accountEntryAmount(t,id),0)),cleared:FinanceCore.round(rows.filter(t=>accountEntryCleared(t,id)).reduce((n,t)=>n+accountEntryAmount(t,id),0))};}
@@ -3632,11 +3644,11 @@ function txListRow(t,selectModeOn){
   const checkHTML=selectModeOn?`<div class="sel-check ${selectedTxIds.has(t.id)?"on":""}">${selectedTxIds.has(t.id)?"&#10003;":""}</div>`:"";
   if(t.split){
     const total=t.items.reduce((s,x)=>s+x.amount,0);const isOpen=expandedSplit===t.groupId;
-    return`<div class="tx-row" onclick="expandedSplit=expandedSplit==='${t.groupId}'?null:'${t.groupId}';render()"><div class="tx-icon" style="background:rgba(var(--accent-rgb),.1);color:var(--accent)">&#128203;</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||"Split transaction")}</div><div class="fz9 muted">Split &#183; ${t.items.length} categories ${isOpen?"&#9650;":"&#9660;"}</div></div><span class="cat-badge" style="background:rgba(var(--accent-rgb),.15);color:var(--accent)">Split</span><div class="fz12 fw7 ${t.type==="income"?"green":"red"}" style="min-width:58px;text-align:right">${t.type==="income"?"+":"-"}${fmtCur(total,txnCurrency(t))}</div></div>${isOpen?`<div style="padding:2px 12px 8px 46px;background:var(--bg)">${t.items.map(x=>`<div class="flex-b" style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="event.stopPropagation();showModal('edit','${x.id}')"><span class="fz10 muted">${esc(x.category)}${x.subcategory?" · "+esc(x.subcategory):""}</span><span class="fz11 fw6">${fmtTxn(x)}</span></div>`).join("")}</div>`:""}`;
+    return`<div class="tx-row" onclick="expandedSplit=expandedSplit==='${t.groupId}'?null:'${t.groupId}';render()"><div class="tx-icon" style="background:rgba(var(--accent-rgb),.1);color:var(--accent)">&#128203;</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||"Split transaction")}</div><div class="fz9 muted">Split &#183; ${t.items.length} categories ${isOpen?"&#9650;":"&#9660;"}</div></div><span class="cat-badge" style="background:rgba(var(--accent-rgb),.15);color:var(--accent)">Split</span><div class="fz12 fw7 ${ffIn(t)?"green":"red"}" style="min-width:58px;text-align:right">${ffIn(t)?"+":"-"}${fmtCur(total,txnCurrency(t))}</div></div>${isOpen?`<div style="padding:2px 12px 8px 46px;background:var(--bg)">${t.items.map(x=>`<div class="flex-b" style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="event.stopPropagation();showModal('edit','${x.id}')"><span class="fz10 muted">${esc(x.category)}${x.subcategory?" · "+esc(x.subcategory):""}</span><span class="fz11 fw6">${fmtTxn(x)}</span></div>`).join("")}</div>`:""}`;
   }
   if(t.type==="transfer")return`<div class="tx-row" ${selectModeOn?"":`data-id="${t.id}"`} onclick="${rowClick}">${checkHTML}<div class="tx-icon" style="background:rgba(var(--accent-rgb),.1);color:var(--accent)">&#8646;</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||"Transfer")}</div><div class="fz9 muted">${esc(accName(t.fromAccountId))} &#8594; ${esc(accName(t.toAccountId))}</div></div><span class="cat-badge" style="background:rgba(var(--accent-rgb),.15);color:var(--accent)">Transfer</span><div class="fz12 fw7 accent tar" style="min-width:70px">${clearedDotHTML(t)}${fmtTxn(t)}</div></div>`;
   const acc=accounts.find(a=>a.id===t.accountId);
-  return`<div class="tx-row" ${selectModeOn?"":`data-id="${t.id}"`} onclick="${rowClick}">${checkHTML}<div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||t.category)} ${t.source==="Recurring"?'<span class="rec-badge">&#128257;</span>':""}${t.reversalPending?'<span class="ffx-revbadge">&#9203; reversal</span>':""}${tagChipsHTML(t.tags)}</div><div class="fz9 muted">${esc(acc?acc.name:"")} ${t.subcategory?"· "+esc(t.subcategory):""}</div></div><span class="cat-badge" style="background:${clr(t.category)}22;color:${clr(t.category)}">${esc(t.category)}</span><div class="fz12 fw7 ${t.type==="income"?"green":"red"} tar" style="min-width:70px">${clearedDotHTML(t)}${t.type==="income"?"+":"-"}${fmtTxn(t)}</div></div>`;
+  return`<div class="tx-row" ${selectModeOn?"":`data-id="${t.id}"`} onclick="${rowClick}">${checkHTML}<div class="tx-icon" style="background:${clr(t.category)}22;color:${clr(t.category)}">${catIcon(t.category)}</div><div style="flex:1;min-width:0"><div class="fz11 fw6 ellip">${esc(t.description||t.category)} ${t.source==="Recurring"?'<span class="rec-badge">&#128257;</span>':""}${t.refund?'<span class="rec-badge" title="Refund">&#8617; Refund</span>':""}${t.reversalPending?'<span class="ffx-revbadge">&#9203; reversal</span>':""}${tagChipsHTML(t.tags)}</div><div class="fz9 muted">${esc(acc?acc.name:"")} ${t.subcategory?"· "+esc(t.subcategory):""}</div></div><span class="cat-badge" style="background:${clr(t.category)}22;color:${clr(t.category)}">${esc(t.category)}</span><div class="fz12 fw7 ${ffIn(t)?"green":"red"} tar" style="min-width:70px">${clearedDotHTML(t)}${ffIn(t)?"+":"-"}${fmtTxn(t)}</div></div>`;
 }
 function rTx(f,inc,exp){
   const oldBar=document.getElementById("selectBar");if(oldBar)oldBar.remove();
