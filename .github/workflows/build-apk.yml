@@ -33,6 +33,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history + tags, for release notes since the previous version
 
       - name: Set up Node for financial regression checks
         uses: actions/setup-node@v4
@@ -129,13 +131,29 @@ jobs:
             financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk
           retention-days: 90
 
+      # What changed since the previous release, from commit titles (merge commits left out).
+      - name: Release notes
+        id: notes
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/magical-faraday-4anqxg'
+        run: |
+          PREV=$(git tag --list 'v1.*' --sort=-creatordate | head -1)
+          RANGE=${PREV:+$PREV..HEAD}
+          git log --no-merges --format='- %s' ${RANGE:-HEAD~10..HEAD} | grep -v -i -E 'ci:|test|harness|workflow|orphaned' | head -25 > "$RUNNER_TEMP/notes.md" || true
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "- Maintenance and stability improvements" > "$RUNNER_TEMP/notes.md"
+          echo "Previous release: ${PREV:-none}"; cat "$RUNNER_TEMP/notes.md"
+          { echo "text<<NOTES_EOF"; cat "$RUNNER_TEMP/notes.md"; echo "NOTES_EOF"; } >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/magical-faraday-4anqxg'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: FinanceFlow v1.0.${{ github.run_number }}
+          # Same number the app shows in Settings > About (versionName 1.2.<run>).
+          tag_name: v1.2.${{ github.run_number }}
+          name: FinanceFlow v1.2.${{ github.run_number }}
           body: |
+            ## What's new in v1.2.${{ github.run_number }}
+            ${{ steps.notes.outputs.text }}
+
             FinanceFlow Android APK
 
             Two builds are provided:
@@ -151,3 +169,28 @@ jobs:
             financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk
           draft: false
           prerelease: false
+
+      # Posts the new version to the Telegram channel: a short announcement with the release notes,
+      # then both APK files. Needs repo secrets TELEGRAM_BOT_TOKEN (from @BotFather) and
+      # TELEGRAM_CHAT_ID (e.g. @financeflowapp); the bot must be an admin of the channel.
+      - name: Post release to Telegram
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/magical-faraday-4anqxg'
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VERSION: v1.2.${{ github.run_number }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/v1.2.${{ github.run_number }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "::warning::TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID secrets are missing - not posting to Telegram."
+            exit 0
+          fi
+          API="https://api.telegram.org/bot$TG_TOKEN"
+          NOTES=$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$RUNNER_TEMP/notes.md" | head -c 2800)
+          TEXT=$(printf '<b>FinanceFlow %s is out</b> 🎉\n\n<b>What'"'"'s new</b>\n%s\n\n📲 <b>FinanceFlow.apk</b> — recommended, works fully offline\n📲 <b>FinanceFlow-Full.apk</b> — adds Bank Alerts, AI helper and Wi-Fi editor\n\nInstall over your current app; your data stays. Release page: %s' "$VERSION" "$NOTES" "$RELEASE_URL")
+          curl -sS --fail-with-body -X POST "$API/sendMessage" --data-urlencode "chat_id=$TG_CHAT" --data-urlencode "parse_mode=HTML" --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=$TEXT" > /dev/null
+          for f in financeflow-android/app/build/outputs/apk/standard/release/FinanceFlow.apk financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk; do
+            name=$(basename "$f")
+            curl -sS --fail-with-body -X POST "$API/sendDocument" -F "chat_id=$TG_CHAT" -F "document=@$f;filename=${name%.apk}-$VERSION.apk" --form-string "caption=$name · $VERSION" > /dev/null
+          done
+          echo "Posted $VERSION to Telegram."

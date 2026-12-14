@@ -1169,6 +1169,18 @@ function save(){
   ffxSave();
   if(remindersEnabled)syncUpcomingBills();
   syncWidgetDataSoon();
+  ffRefreshOpenPanels();
+}
+// Any change (edit, delete, recategorise, review, import, sync) also refreshes screens that sit on
+// top of the page: the category detail, the tools panel (Review etc.) and the page itself next frame.
+let _ffPanelsT=null;
+function ffRefreshOpenPanels(){
+  clearTimeout(_ffPanelsT);
+  _ffPanelsT=setTimeout(()=>{
+    try{if(typeof scState!=="undefined"&&scState)scRender();}catch(e){}
+    try{if(typeof ffxView!=="undefined"&&ffxView)ffxRender();}catch(e){}
+    try{const mc=$("modal-container");if(!(mc&&mc.innerHTML.trim())&&!settingsOpen&&V==="stats")render();}catch(e){}
+  },30);
 }
 function load(){
   try{importRules=JSON.parse(appStorage.getItem("ffd_rules")||"[]");if(!Array.isArray(importRules))importRules=[];}catch(e){importRules=[];}
@@ -2088,6 +2100,15 @@ function renderSettings(){
       <div class="profile-avatar" style="font-size:20px">FF</div>
       <div class="tac mb4"><div class="fz14 fw7">FinanceFlow</div><div class="fz10 muted">${ffxVersionLabel()}</div></div>
       <div class="fz11 muted tac mb16" style="line-height:1.5">A personal finance tracker for everyday budgeting — log income and expenses, set category budgets, track accounts and transfers, and see where your money actually goes. Everything is stored on your device; nothing is sent anywhere.</div>
+      <div class="divider"></div>
+      <span class="st-label">Learn more &amp; community</span>
+      <div class="bud-item">
+        <div class="fz11 muted mb8">News, new versions (both APKs) and tips are posted on the Telegram channel. The website has a guided tour of the app.</div>
+        <div class="flex g8 flex-w">
+          <button class="btn btn-p btn-sm" onclick="openExternalLink('https://t.me/financeflowapp')">&#9992;&#65039; Telegram channel</button>
+          <button class="btn btn-g btn-sm" onclick="openExternalLink('https://prolion-site.vercel.app/products/finance-flow#tour')">&#127760; Website &amp; tour</button>
+        </div>
+      </div>
       <div class="divider"></div>
       <span class="st-label">Developer</span>
       <div class="bud-item">
