@@ -191,6 +191,6 @@ jobs:
           curl -sS --fail-with-body -X POST "$API/sendMessage" --data-urlencode "chat_id=$TG_CHAT" --data-urlencode "parse_mode=HTML" --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=$TEXT" > /dev/null
           for f in financeflow-android/app/build/outputs/apk/standard/release/FinanceFlow.apk financeflow-android/app/build/outputs/apk/full/release/FinanceFlow-Full.apk; do
             name=$(basename "$f")
-            curl -sS --fail-with-body -X POST "$API/sendDocument" -F "chat_id=$TG_CHAT" -F "document=@$f;filename=${name%.apk}-$VERSION.apk" --form-string "caption=$name · $VERSION" > /dev/null
+            curl -sS --fail-with-body -X POST "$API/sendDocument" --form-string "chat_id=$TG_CHAT" -F "document=@$f;filename=${name%.apk}-$VERSION.apk" --form-string "caption=$name · $VERSION" > /dev/null
           done
           echo "Posted $VERSION to Telegram."
