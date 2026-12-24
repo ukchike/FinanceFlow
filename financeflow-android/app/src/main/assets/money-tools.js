@@ -107,7 +107,7 @@ function ffxReversalsHTML(){
 }
 function ffxDisputeText(id){
   const t=txns.find(x=>x.id===id);if(!t)return"";
-  return`Hello, I'm writing about a failed transaction on my ${accName(t.accountId)} account.\n\nAmount: ${fmtCur(t.amount,txnCurrency(t))}\nDate debited: ${t.date}\nDescription: ${t.description||t.category}\n\nThe transaction did not go through but my account was debited ${ffxDaysBetween(t.date,ffxToday())} days ago and the money has not been reversed. Please reverse it as soon as possible.\n\nThank you.`;
+  return`Hello, I'm writing about a failed transaction on my ${accName(t.accountId)} account.\n\nAmount: ${fmtCur(t.amount,txnCurrency(t))}\nDate debited: ${fmtDMY(t.date)}\nDescription: ${t.description||t.category}\n\nThe transaction did not go through but my account was debited ${ffxDaysBetween(t.date,ffxToday())} days ago and the money has not been reversed. Please reverse it as soon as possible.\n\nThank you.`;
 }
 
 // ── 2. fees leaked ──
@@ -841,7 +841,7 @@ function saveTemplateFromForm(){
 function deleteTemplate(id){const t=(ffx.templates||[]).find(x=>x.id===id);if(!t||!confirm("Remove the favourite “"+t.name+"”?"))return;ffx.templates=ffx.templates.filter(x=>x.id!==id);save();const r=$("tplRow");if(r)r.remove();ffxEnhanceAddSheet();}
 
 // ── review inbox (Copilot "To review") ──
-function ffxReviewList(){return txns.filter(t=>t.needsReview&&t.type!=="transfer").sort((a,b)=>b.date.localeCompare(a.date));}
+function ffxReviewList(){return ffNewestFirst(txns.filter(t=>t.needsReview&&t.type!=="transfer"));}
 function ffxCatSuggestions(t){
   const cats=t.type==="income"?getIC():getEC(),key=ffxNormDesc(t.description),count={};
   txns.forEach(x=>{if(x===t||x.type!==t.type||!Object.hasOwn(cats,x.category))return;const w=key&&ffxNormDesc(x.description)===key?10:1;const k=x.category+"|"+(x.subcategory||"");count[k]=(count[k]||0)+w;});
@@ -1310,7 +1310,7 @@ function ffxMergeFamily(raw){
   for(let i=changes.length-1;i>=0;i--)if(!onShared(changes[i][0]))changes.splice(i,1);
   const dels=(p.deletes||[]).map(d=>txns.find(x=>x.id===d.id)).filter(t=>t&&onShared(t));
   if(!adds.length&&!changes.length&&!dels.length&&!newAccs.length)return showToast("You're already up to date with "+(p.from||"them"),"green");
-  if(!confirm(`Update from ${p.from||"family"} (${new Date(p.sentAt).toLocaleDateString()}):\n\n• ${adds.length} new\n• ${changes.length} changed (their version is kept)\n• ${dels.length} deleted\n${newAccs.length?`• ${newAccs.length} new shared account${newAccs.length>1?"s":""}\n`:""}${bad?`• ${bad} skipped (invalid)\n`:""}\nApply?`))return;
+  if(!confirm(`Update from ${p.from||"family"} (${new Date(p.sentAt).toLocaleDateString("en-GB")}):\n\n• ${adds.length} new\n• ${changes.length} changed (their version is kept)\n• ${dels.length} deleted\n${newAccs.length?`• ${newAccs.length} new shared account${newAccs.length>1?"s":""}\n`:""}${bad?`• ${bad} skipped (invalid)\n`:""}\nApply?`))return;
   const before={txns:JSON.parse(JSON.stringify(txns)),accounts:JSON.parse(JSON.stringify(accounts))};
   newAccs.forEach(a=>accounts.push({id:a.id,name:a.name,type:a.type||"bank",color:ffSafeColor(a.color,"#6366f1"),currency:a.currency||currency.code,shared:true}));
   adds.forEach(t=>txns.push({...t,sharedFrom:p.from||""}));
@@ -1393,12 +1393,16 @@ function ffxHistMatch(t){
   if(f.flag==="dup"&&!ffxDupIds().has(t.id))return false;
   return true;
 }
+// Position in txns = order of entry (new entries are appended), used to break ties within a day
+// so the entry you added last is on top.
+function ffEntryRank(){const r=new Map();txns.forEach((t,i)=>r.set(t,i));return t=>r.has(t)?r.get(t):-1;}
+function ffNewestFirst(list){const rank=ffEntryRank();return list.slice().sort((x,y)=>String(y.date).localeCompare(String(x.date))||rank(y)-rank(x));}
 function ffxHistSorted(list){
-  const a=list.slice(),amt=t=>t.type==="transfer"?(Number(t.amount)||0):ffxPA(t);
+  const a=list.slice(),amt=t=>t.type==="transfer"?(Number(t.amount)||0):ffxPA(t),rank=ffEntryRank();
   if(ffxHist.sort==="big")return a.sort((x,y)=>amt(y)-amt(x));
   if(ffxHist.sort==="small")return a.sort((x,y)=>amt(x)-amt(y));
-  if(ffxHist.sort==="old")return a.sort((x,y)=>x.date.localeCompare(y.date));
-  return a.sort((x,y)=>y.date.localeCompare(x.date));
+  if(ffxHist.sort==="old")return a.sort((x,y)=>x.date.localeCompare(y.date)||rank(x)-rank(y));
+  return a.sort((x,y)=>y.date.localeCompare(x.date)||rank(y)-rank(x));
 }
 const ffxHistFlat=()=>ffxHist.sort==="big"||ffxHist.sort==="small";
 function ffxHistActiveCount(){return(fType!=="all")+(fCat!=="all")+(fAcc!=="all")+(!!ffxHist.min)+(!!ffxHist.max)+(!!ffxHist.flag)+(ffxHist.sort!=="new");}
@@ -1950,7 +1954,7 @@ function ffxProjectNumbers(p){const s=ffxProjStats(p),funded=(Number(p.fundedAmo
 function ffxProjectReportText(p){
   const n=ffxProjectNumbers(p),cats={};n.ex.forEach(t=>cats[t.category]=(cats[t.category]||0)+ffxPA(t));
   const top=Object.entries(cats).sort((a,b)=>b[1]-a[1]).slice(0,5),ms=ffxMilestonesFor(p.id),done=ms.filter(m=>m.done).length;
-  return[`📋 ${p.name} — project report`,`${projectStatusLabel(p.status)} · started ${p.startDate}${p.expectedEndDate?" · due "+p.expectedEndDate:""}`,"",
+  return[`📋 ${p.name} — project report`,`${projectStatusLabel(p.status)} · started ${fmtDMY(p.startDate)}${p.expectedEndDate?" · due "+fmtDMY(p.expectedEndDate):""}`,"",
     `Budget: ${fmt(n.budget)}`,`Funding received: ${fmt(n.funded)}`,`Spent: ${fmt(n.spent)}`,`Committed: ${fmt(n.committed)}`,`Balance: ${fmt(n.balance)}`,`Budget remaining: ${fmt(n.remaining)}`,
     ...(top.length?["","Where it went:",...top.map(([c,v])=>`• ${c}: ${fmt(v)}`)]:[]),
     ...(ms.length?["",`Milestones: ${done}/${ms.length} done`,...ms.map(m=>`${m.done?"✅":"⬜"} ${m.title}${m.due?" (due "+m.due+")":""}`)]:[]),"","Made with FinanceFlow"].join("\n");
@@ -2191,7 +2195,7 @@ function scRender(){
   const row=(k,label,v,sel)=>`<button class="sc-row ${sel?"sel":""}" onclick="scPick(${k===null?"null":`'${escJs(k)}'`})" aria-pressed="${sel}"><span class="sc-n ellip">${esc(label)}</span><span class="sc-p">${pctOf(v)}%</span><span class="sc-v">${fmt(v)}</span></button>`;
   const table=`<div class="sc-table">${row(null,"All",total,cur===null)}${subs.map(([k,v])=>row(k,nm(k),v,cur===k)).join("")}</div>`;
   // transactions grouped by day
-  const sorted=list.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));
+  const sorted=ffNewestFirst(list);
   const shown=scShowAll?sorted:sorted.slice(0,150),days=[],byDay={};
   shown.forEach(t=>{if(!byDay[t.date]){byDay[t.date]=[];days.push(t.date);}byDay[t.date].push(t);});
   const amtCls=isExp?"red":"green";
@@ -2280,7 +2284,16 @@ function goalSave(id){
 // YYYY-MM-DD value and fires input/change events, so existing handlers work unchanged.
 const FFDP_MO=["January","February","March","April","May","June","July","August","September","October","November","December"];
 let _ffdp=null;
-function ffdpPrepare(root){try{(root||document).querySelectorAll('input[type="date"]:not([data-ffdp])').forEach(el=>{el.setAttribute("data-ffdp","1");el.readOnly=true;el.setAttribute("inputmode","none");});}catch(e){}}
+// Each date box becomes a read-only text box that SHOWS dd-mm-yyyy, while its .value keeps
+// returning and accepting YYYY-MM-DD, so every existing reader/writer works unchanged.
+const _ffdpNative=typeof HTMLInputElement!=="undefined"?Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value"):null;
+function ffdpPrepare(root){if(!_ffdpNative)return;try{(root||document).querySelectorAll('input[type="date"]:not([data-ffdp])').forEach(el=>{
+  let iso=_ffdpNative.get.call(el)||el.getAttribute("value")||"";
+  el.setAttribute("data-ffdp","1");el.type="text";el.readOnly=true;el.setAttribute("inputmode","none");el.setAttribute("autocomplete","off");
+  if(!el.placeholder)el.placeholder="dd-mm-yyyy";
+  Object.defineProperty(el,"value",{configurable:true,get(){return iso;},set(v){iso=FinanceCore.date(String(v||""))?String(v):"";_ffdpNative.set.call(el,iso?fmtDMY(iso):"");}});
+  el.value=iso;
+});}catch(e){}}
 function ffdpOpen(el){
   if(!el||el.disabled)return;
   const v=FinanceCore.date(el.value),base=v||new Date();
@@ -2313,8 +2326,8 @@ function ffdpRender(){
     <div class="ffdp-grid">${cells}</div>
     <div class="ffdp-act"><button type="button" class="btn btn-g btn-sm" onclick="ffdpSet('${today}')">Today</button>${_ffdp.clearable&&_ffdp.el.value?`<button type="button" class="btn btn-g btn-sm" onclick="ffdpSet('')">Clear</button>`:""}<span style="flex:1"></span><button type="button" class="btn btn-g" onclick="ffdpClose()">Cancel</button><button type="button" class="btn btn-p" onclick="ffdpSet()" ${sel?"":"disabled"}>Set</button></div>`;
 }
-document.addEventListener("click",e=>{const el=e.target&&e.target.closest&&e.target.closest('input[type="date"]');if(!el)return;e.preventDefault();ffdpPrepare();ffdpOpen(el);},true);
-document.addEventListener("keydown",e=>{const el=e.target;if(el&&el.matches&&el.matches('input[type="date"]')&&(e.key==="Enter"||e.key===" ")){e.preventDefault();ffdpOpen(el);}},true);
+document.addEventListener("click",e=>{if(!e.target||!e.target.closest)return;let el=e.target.closest('input[data-ffdp]');if(!el){el=e.target.closest('input[type="date"]');if(el)ffdpPrepare();}if(!el)return;e.preventDefault();ffdpOpen(el);},true);
+document.addEventListener("keydown",e=>{const el=e.target;if(el&&el.matches&&el.matches('input[data-ffdp]')&&(e.key==="Enter"||e.key===" ")){e.preventDefault();ffdpOpen(el);}},true);
 try{new MutationObserver(()=>ffdpPrepare()).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 
 // Saving is done: the goal becomes a project. The project's budget is the goal's target and the
