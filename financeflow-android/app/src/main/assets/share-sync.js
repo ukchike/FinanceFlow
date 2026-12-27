@@ -41,7 +41,7 @@ const ffsRoleLabel=r=>FFS_ROLES[r]||r;
 // ── what gets shared ──
 function ffsObject(sp){
   if(sp.kind==="project"){const p=projects.find(x=>x.id===sp.localId);return p?{k:"project",name:p.name,budget:Number(p.budget)||0,status:p.status,startDate:p.startDate||"",expectedEndDate:p.expectedEndDate||"",description:p.description||""}:null;}
-  const b=budgets.find(x=>x.id===sp.localId);return b?{k:"budget",cat:b.cat,limit:Number(b.limit)||0,period:b.period||"month",subs:(b.subs||[]).map(s=>({name:s.name,limit:Number(s.limit)||0}))}:null;
+  const b=budgets.find(x=>x.id===sp.localId);return b?{k:"budget",cat:b.cat,limit:Number(b.limit)||0,period:b.period||"month",subs:(b.subs||[]).map(s=>({name:s.name,limit:Number(s.limit)||0,...(s.period?{period:s.period}:{})}))}:null;
 }
 function ffsOwnEntries(sp){
   const out={};
@@ -146,7 +146,7 @@ function ffsApplyObject(sp,o){
     if(!b){b=budgets.find(x=>x.cat===o.cat);if(b)sp.localId=b.id;}
     if(!b){b={id:uid(),cat:o.cat,limit:0,period:"month",subs:[]};budgets.push(b);sp.localId=b.id;b.rolloverStart=getRangeFor("month",new Date()).startStr;b.rolloverPeriod="month";}
     b.limit=Math.max(0,Number(o.limit)||0);if(PERIOD_LABELS[o.period])b.period=o.period;
-    if(Array.isArray(o.subs)&&o.subs.length)b.subs=o.subs.map(s=>({name:String(s.name).slice(0,60),limit:Math.max(0,Number(s.limit)||0)}));
+    if(Array.isArray(o.subs)&&o.subs.length)b.subs=o.subs.map(s=>({name:String(s.name).slice(0,60),limit:Math.max(0,Number(s.limit)||0),...(PERIOD_LABELS[s.period]?{period:s.period}:{})}));
     sp.name=b.cat;
   }
 }

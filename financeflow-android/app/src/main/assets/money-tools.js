@@ -4,15 +4,16 @@
 // main script's globals (txns, accounts, save, render, ...) without load-order problems.
 'use strict';
 
-let ffx={debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};
+let ffx={debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],incomePlans:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};
 let ffxView=null,ffxStack=[],ffxDetail=null,ffxState={};
 const FFX_DAY=864e5;
 
 // ── persistence ──
-function ffxFresh(){return{debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};}
+function ffxFresh(){return{debts:[],ajo:[],reversalLog:[],dismissedSubs:[],templates:[],streakRepairs:[],sharedDeletes:[],savedFilters:[],milestones:[],projectIncome:[],incomePlans:[],spaces:[],foreign:{},monthStart:1,custom:null,prefs:{},fx:{code:"USD",rates:[]}};}
 function ffxNormalize(d){
   const f=ffxFresh();if(!d||typeof d!=="object")return f;
   for(const k of ["debts","ajo","reversalLog","dismissedSubs","templates","streakRepairs","sharedDeletes","savedFilters","milestones","projectIncome"])if(Array.isArray(d[k]))f[k]=d[k];
+  if(Array.isArray(d.incomePlans))f.incomePlans=d.incomePlans.filter(p=>p&&typeof p.cat==="string"&&p.cat&&Number(p.limit)>0).map(p=>({id:String(p.id||uid()),cat:p.cat,limit:Number(p.limit),period:["week","month","quarter","year"].includes(p.period)?p.period:"month"}));
   if(d.fx&&typeof d.fx==="object"){f.fx.code=typeof d.fx.code==="string"?d.fx.code:"USD";f.fx.rates=Array.isArray(d.fx.rates)?d.fx.rates.filter(r=>r&&FinanceCore.date(r.date)&&Number(r.rate)>0):[];}
   if(typeof d.deviceId==="string")f.deviceId=d.deviceId.slice(0,40);
   for(const k of ["lastFamilySent"])if(typeof d[k]==="string")f[k]=d[k];
@@ -31,7 +32,7 @@ function ffxSave(){appStorage.setItem("ffd_tools",JSON.stringify(ffx));}
 function ffxValidateBackup(t){
   if(t===undefined)return;
   if(!t||typeof t!=="object"||Array.isArray(t))throw new Error("Invalid money tools data.");
-  for(const k of ["debts","ajo","reversalLog","dismissedSubs"])if(t[k]!==undefined&&!Array.isArray(t[k]))throw new Error("Invalid money tools data.");
+  for(const k of ["debts","ajo","reversalLog","dismissedSubs","incomePlans"])if(t[k]!==undefined&&!Array.isArray(t[k]))throw new Error("Invalid money tools data.");
   for(const d of t.debts||[])if(!d||typeof d.person!=="string"||!(Number(d.amount)>0)||!["lent","borrowed"].includes(d.direction))throw new Error("Invalid IOU in backup.");
   for(const m of t.milestones||[])if(!m||typeof m.title!=="string"||typeof m.projectId!=="string")throw new Error("Invalid project milestone in backup.");
   for(const a of t.ajo||[])if(!a||typeof a.name!=="string"||!(Number(a.amount)>0)||!Array.isArray(a.members)||!a.members.length||!FinanceCore.date(a.startDate))throw new Error("Invalid ajo circle in backup.");
@@ -636,8 +637,9 @@ const FFX_TOOLS=[
   {id:"realvalue",icon:"💵",label:"Real value",sub:"In dollars"},
   {id:"recap",icon:"🎉",label:"Recap",sub:"Month & year"},
   {id:"challenges",icon:"🔥",label:"Challenges",sub:"Save daily/weekly"},
-  {id:"rules",icon:"✨",label:"Auto-rules",sub:"Categorize for me"}];
-const FFX_RENDER={review:()=>ffxReviewHTML(),forecast:ffxForecastHTML,reversals:ffxReversalsHTML,ajo:ffxAjoHTML,debts:ffxDebtsHTML,subs:ffxSubsHTML,fees:ffxFeesHTML,realvalue:ffxRealValueHTML,recap:ffxRecapHTML,share:()=>ffsShareHTML(),challenges:ffxChallengesHTML,rules:ffxRulesHTML,hub:ffxHubHTML};
+  {id:"rules",icon:"✨",label:"Auto-rules",sub:"Categorize for me"},
+  {id:"dates",icon:"📅",label:"Fix dates",sub:"Day & month swapped"}];
+const FFX_RENDER={dates:()=>ffDatesHTML(),review:()=>ffxReviewHTML(),forecast:ffxForecastHTML,reversals:ffxReversalsHTML,ajo:ffxAjoHTML,debts:ffxDebtsHTML,subs:ffxSubsHTML,fees:ffxFeesHTML,realvalue:ffxRealValueHTML,recap:ffxRecapHTML,share:()=>ffsShareHTML(),challenges:ffxChallengesHTML,rules:ffxRulesHTML,hub:ffxHubHTML};
 function ffxHubHTML(){return`<div class="ffx-grid">${FFX_TOOLS.map(t=>`<button class="ffx-tile" onclick="openTool('${t.id}')"><span class="ffx-tile-ic">${t.icon}</span><span class="fz12 fw7">${t.label}</span><span class="fz10 muted">${t.sub}</span></button>`).join("")}</div>`;}
 function openTool(id){if(typeof notifOpen!=="undefined"&&notifOpen)closeNotifCenter();if(ffxView&&ffxView!==id)ffxStack.push(ffxView);ffxView=id;ffxDetail=null;ffxRender();const b=document.querySelector("#toolsPanel .settings-body");if(b)b.scrollTop=0;}
 function closeTools(){ffxView=null;ffxStack=[];ffxDetail=null;ffxState.ajoForm=ffxState.debtForm=ffxState.splitForm=false;const p=$("toolsPanel");if(p)p.innerHTML="";}
@@ -658,9 +660,10 @@ function ffxPulseHTML(){
   const rw=ffxRunway(),pend=ffxPendingReversals(),fm=ffxMonthRange(0),fees=ffxFeesIn(fm.start,fm.end).reduce((s,t)=>s+ffxPA(t),0);
   const subs=ffxDetectSubscriptions(false),spikes=ffxSpikes(),owed=ffx.debts.filter(d=>d.direction==="lent").reduce((s,d)=>s+ffxDebtLeft(d),0),rev=ffxReviewList().length;
   let fc=null;try{fc=ffxForecast(30);}catch(e){}
-  const pace=ffxPacing();
+  const pace=ffxPacing(),inc=ffxIncomeTotals("month",new Date()),nDates=ffDateSuspectCount();
   const chips=[];
   const sc=ffxStreakChip();if(sc)chips.push(sc);
+  if(nDates)chips.push(`<button class="ffx-pchip bad" onclick="openTool('dates')">📅 ${nDates} date${nDates===1?"":"s"} to check</button>`);
   if(rev)chips.push(`<button class="ffx-pchip accent" onclick="openTool('review')">📥 ${rev} to review</button>`);
   if(pend.length)chips.push(`<button class="ffx-pchip warn" onclick="openTool('reversals')">⏳ ${pend.length} awaiting reversal · ${fmtK(pend.reduce((s,t)=>s+ffxPA(t),0))}</button>`);
   if(fc&&fc.low.v<0)chips.push(`<button class="ffx-pchip bad" onclick="openTool('forecast')">⚠️ Balance may dip below zero ${fmtD(fc.low.date)}</button>`);
@@ -673,7 +676,7 @@ function ffxPulseHTML(){
       <div class="ffx-left ${pace.left<0?"bad":pace.ahead?"warn":"good"}">${fmt(Math.abs(pace.left))}</div>
       <div class="fz11 muted">${pace.left>0?`<b class="${pace.ahead?"warn":"green"}">${fmtK(pace.perDay)}/day</b> for ${pace.daysLeft} day${pace.daysLeft===1?"":"s"} · `:""}${pace.ahead?ffxLine("ahead"):ffxLine("onpace")}</div></div>
       <button class="ffx-pulse-btn" onclick="openTool('forecast')" aria-label="Open forecast">📈</button></div>
-    ${ffxPacingSVG(pace)}<div class="flex-b fz9 muted"><span>${fmtK(pace.spent)} spent of ${fmtK(pace.limit)} ${pace.src==="budget"?"monthly budgets":"(last month's spending)"}</span><span>${rw.bal<=0?`<b class="red">Balance below zero</b>`:`Money lasts <b class="${tone==="bad"?"red":tone==="warn"?"warn":""}">${days===null?"—":days>999?"999+":days} days</b> at your usual spend`}</span></div>`
+    ${ffxPacingSVG(pace)}<div class="flex-b fz9 muted"><span>${pace.src==="budget"?`<button class="ffx-link" style="font-size:inherit;padding:0;text-align:left" onclick="ffxPlanSheet()" aria-label="See how this month's budget is worked out">${fmtK(pace.spent)} spent of ${fmtK(pace.limit)} budgeted ⓘ</button>`:`${fmtK(pace.spent)} spent of ${fmtK(pace.limit)} (last month's spending)`}</span><span>${rw.bal<=0?`<b class="red">Balance below zero</b>`:`Money lasts <b class="${tone==="bad"?"red":tone==="warn"?"warn":""}">${days===null?"—":days>999?"999+":days} days</b> at your usual spend`}</span></div>${inc.n?`<button class="ffx-link w100 mt8" style="display:flex;justify-content:space-between;gap:8px;white-space:nowrap;font-size:10px;padding:8px 0 0;border-top:1px solid var(--border);text-decoration:none" onclick="ffxState.budSide='inc';goTo('budgets')"><span>💵 Income this month</span><span>${fmtK(inc.received)} of ${fmtK(inc.expected)} expected ›</span></button>`:""}`
     :`<div class="flex-b"><div><div class="ffx-eyebrow">${T("Money runway")}</div><div class="ffx-runway ${tone}">${days===null?"—":days>999?"999+":days}<span> day${days===1?"":"s"}</span></div><div class="fz10 muted">${days===null?"Record some spending to see how long your money lasts":"Your balance at your usual "+fmtK(rw.avg)+"/day spending"}</div></div>
     <button class="ffx-pulse-btn" onclick="openTool('forecast')" aria-label="Open forecast">📈</button></div>`;
   window._ffxPulseData={chips,rev};
@@ -769,22 +772,24 @@ function haptic(kind){
 function syncWidgetDataUnmasked(fn){window._privBypass=true;try{fn();}finally{window._privBypass=false;}}
 
 // ── left to spend + pacing (Copilot "Free to spend", Rocket Money "Left for spending") ──
-function ffxBudgetMatch(b,t){return t.category===b.cat&&(b.limit>0||(b.subs||[]).some(s=>s.name===t.subcategory&&s.limit>0));}
 function ffxPacing(){
   const now=new Date(),r=getRangeFor("month",now),today=ffxToday(),dim=ffxDaysBetween(r.startStr,r.endStr)+1,day=Math.max(1,Math.min(dim,ffxDaysBetween(r.startStr,today)+1));
-  const monthBudgets=budgets.filter(b=>(b.period||"month")==="month"&&budgetBaseLimit(b)>0);
-  let limit=0,src="",match=()=>true;
-  if(monthBudgets.length){limit=monthBudgets.reduce((s,b)=>s+budgetEffLimit(b,"month",now),0);src="budget";match=t=>monthBudgets.some(b=>ffxBudgetMatch(b,t));}
+  // Every budget counts, whatever its period, at its share of this month (see ffxBudgetIn).
+  const lines=budgets.flatMap(b=>ffxBudgetLines(b,now)).filter(l=>l.limit>0);
+  let limit=0,src="";
+  if(lines.length){limit=FinanceCore.round(lines.reduce((s,l)=>s+ffxLineIn(l,"month",now).limit,0));src="budget";}
   else{const p=ffxMonthRange(-1);limit=txns.filter(t=>t.type==="expense"&&t.date>=p.start&&t.date<=p.end).reduce((s,t)=>s+ffxPA(t),0);src="lastmonth";}
-  if(!(limit>0))return null;
-  const exp=txns.filter(t=>t.type==="expense"&&t.date>=r.startStr&&t.date<=today&&match(t));
+  if(!(limit>0)&&!lines.length)return null;
+  const series=[];let cum=0;
+  if(src==="budget"){for(let d=1;d<=day;d++){const at=ffxAddDays(r.startStr,d-1);cum=lines.reduce((s,l)=>s+ffxLineIn(l,"month",now,at).spent,0);series.push(cum);}}
+  else{const exp=txns.filter(t=>t.type==="expense"&&t.date>=r.startStr&&t.date<=today);
   const perDaySpent=new Array(dim+1).fill(0);exp.forEach(t=>{const d=ffxDaysBetween(r.startStr,t.date)+1;if(d>=1&&d<=dim)perDaySpent[d]+=ffxPA(t);});
-  const series=[];let cum=0;for(let d=1;d<=day;d++){cum+=perDaySpent[d];series.push(cum);}
-  const spent=cum,left=limit-spent,daysLeft=dim-day+1,perDay=left>0?left/daysLeft:0,expected=limit*day/dim;
+  for(let d=1;d<=day;d++){cum+=perDaySpent[d];series.push(cum);}}
+  const spent=FinanceCore.round(cum),left=limit-spent,daysLeft=dim-day+1,perDay=left>0?left/daysLeft:0,expected=limit*day/dim;
   return{limit,spent,left,perDay,daysLeft,src,series,dim,day,ahead:spent>expected,overBy:spent-expected};
 }
 function ffxPacingSVG(p){
-  const W=300,H=64,X=d=>(d/p.dim)*W,max=Math.max(p.limit,p.spent)*1.05,Y=v=>H-(v/max)*(H-4)-2;
+  const W=300,H=64,X=d=>(d/p.dim)*W,max=Math.max(p.limit,p.spent,1)*1.05,Y=v=>H-(v/max)*(H-4)-2;
   const pts=p.series.map((v,i)=>X(i+1).toFixed(1)+","+Y(v).toFixed(1)).join(" ");
   const col=p.ahead?"var(--warn)":"var(--green)";
   return`<svg viewBox="0 0 ${W} ${H}" class="ffx-pace" preserveAspectRatio="none" aria-hidden="true">
@@ -1170,7 +1175,8 @@ function ffxAiContext(){
   return JSON.stringify({today:ffxToday(),currency:currency.code,
     accounts:accounts.map(a=>({id:a.id,name:a.name,currency:a.currency||currency.code,balance:getAccountBalance(a.id)})),
     categories:{expense:getEC(),income:getIC()},
-    budgets:budgets.map(b=>({category:b.cat,limit:budgetBaseLimit(b),period:b.period||"month"})),
+    budgets:budgets.map(b=>({category:b.cat,limit:budgetBaseLimit(b),period:b.period||"month",subLimits:(b.subs||[]).map(s=>({name:s.name,limit:s.limit,period:ffxSubPeriod(b,s)}))})),
+    expectedIncome:ffxPlans().map(p=>({category:p.cat,amount:p.limit,period:p.period})),
     goals:goals.map(g=>({name:g.name,target:g.target,saved:goalSaved(g)})),
     transaction_columns:["id","date","type","amount","category","subcategory","account","description"],
     transactions:list.map(t=>t.type==="transfer"?[t.id,t.date,"transfer",Number(t.amount),"","",accName(t.fromAccountId)+" -> "+accName(t.toAccountId),t.description||""]:[t.id,t.date,t.type,Number(t.amount),t.category,t.subcategory||"",accName(t.accountId),t.description||""])});
@@ -1217,18 +1223,16 @@ function ffxAssistantHTML(){
 function ffxZeroBased(){
   const r=ffxMonthRange(0),now=new Date();
   const income=txns.filter(t=>t.type==="income"&&t.date>=r.start&&t.date<=r.end).reduce((s,t)=>s+ffxPA(t),0);
-  const monthly=budgets.filter(b=>(b.period||"month")==="month");
-  const weekly=budgets.filter(b=>b.period==="week");
-  const assigned=monthly.reduce((s,b)=>s+budgetEffLimit(b,"month",now),0)+weekly.reduce((s,b)=>s+budgetBaseLimit(b)*52/12,0);
-  return{income,assigned,ready:income-assigned,label:r.label};
+  const assigned=ffxPlanTotals("month",now).limit,expected=ffxIncomeTotals("month",now).expected;
+  return{income,assigned,expected,ready:income-assigned,label:r.label};
 }
 function setZeroBased(on){uxPrefs.zeroBased=on;uxSavePrefs();haptic("light");render();}
 function zbAssignRest(){
   const z=ffxZeroBased();if(z.ready<=0)return;
   const cat=Object.hasOwn(getEC(),"Savings")?"Savings":null;if(!cat)return alert("Add a Savings category first.");
-  let b=budgets.find(x=>x.cat===cat&&(x.period||"month")==="month");
+  let b=budgets.find(x=>x.cat===cat);
   if(!confirm(`Assign the remaining ${fmt(z.ready)} to your Savings budget?`))return;
-  if(b)b.limit=FinanceCore.round(Number(b.limit||0)+z.ready);else budgets.push({id:uid(),cat,limit:FinanceCore.round(z.ready),period:"month",subs:[]});
+  if(b)b.limit=FinanceCore.round((b.limit>0?b.limit:budgetBaseLimit(b))+ffxConv(z.ready,"month",b.period||"month"));else budgets.push({id:uid(),cat,limit:FinanceCore.round(z.ready),period:"month",subs:[]});
   save();render();haptic("success");showToast("💰 Every naira has a job","green");
 }
 function zbFromLastMonth(){
@@ -1246,7 +1250,7 @@ function ffxZeroBasedHTML(){
   return`<div class="card ffx-zb ${st}"><div class="flex-b"><div class="ffx-eyebrow">Give every naira a job · ${esc(z.label)}</div><button class="btn btn-sm btn-g" onclick="setZeroBased(false)">Turn off</button></div>
     <div class="ffx-zb-num">${st==="done"?"✓ Every naira has a job":st==="ready"?fmt(z.ready)+" <span>ready to assign</span>":fmt(-z.ready)+" <span>over-assigned</span>"}</div>
     <div class="bar-track mt8"><div class="bar-fill" style="width:${pct}%;background:${st==="over"?"var(--red)":"var(--accent)"}"></div></div>
-    <div class="flex-b fz10 muted mt4"><span>Income received ${fmtK(z.income)}</span><span>Assigned to budgets ${fmtK(z.assigned)}</span></div>
+    <div class="flex-b fz10 muted mt4"><span>Income received ${fmtK(z.income)}${z.expected>0?" of "+fmtK(z.expected)+" expected":""}</span><span>Assigned to budgets ${fmtK(z.assigned)}</span></div>
     <div class="fz11 muted mt8">${st==="over"?"Your budgets add up to more than you've received this month. Lower one, or wait for more income.":st==="ready"?"Give this money a job: raise a budget, add one, or send it to savings.":"Everything you received this month is planned. Nice."}</div>
     ${st==="ready"?`<div class="flex g6 mt10"><button class="btn btn-p btn-sm" onclick="zbAssignRest()">Assign rest to Savings</button><button class="btn btn-g btn-sm" onclick="zbFromLastMonth()">Budgets from last month</button></div>`:""}</div>`;
 }
@@ -1685,26 +1689,27 @@ function ffxBudgetColor(bp,date,pct,over){
 }
 function ffxBudFilter(k){ffxState.budFilter=ffxState.budFilter===k?"":k;haptic("light");render();}
 function ffxBudgetCard(x,i){
-  const {b,P}=x,bp=b.period||"month",base=budgetBaseLimit(b),col=ffxStateColor(P.state,P.spent);
-  const isRollup=!(b.limit>0)&&(b.subs||[]).reduce((s,y)=>s+(y.limit||0),0)>0,isE=exCats["b_"+b.id],hs=b.subs&&b.subs.length>0;
-  const sub=hs&&isE?`<div class="exp-cat-subs" style="margin-top:10px;padding:8px 0 0 0;border-top:1px solid var(--border)">${b.subs.map(s=>{const ss=getSpent(bp,pDate,b.cat,s.name),sp=s.limit>0?ss/s.limit:0,so=s.limit>0&&ss>s.limit,st=so?"over":P.cur&&sp>P.frac+0.10?"ahead":"ok",sc=ffxStateColor(st,ss);return`<div class="mb8" style="cursor:pointer" role="button" tabindex="0" onclick="event.stopPropagation();scOpen('${escJs(b.cat)}','expense','${escJs(s.name)}','${bp}')"><div class="flex-b fz10"><span class="muted">${esc(s.name)} ›</span><span><span style="color:${sc}">${fmtK(ss)}</span> / ${fmtK(s.limit)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,sp*100)}%;background:${sc}"></div></div></div>`;}).join("")}</div>`:"";
+  const {b,P}=x,bp=b.period||"month",base=budgetBaseLimit(b),col=ffxStateColor(P.state,P.spent),mode=ffxPlanMode();
+  const isRollup=!(b.limit>0)&&budgetBaseLimit(b)>0,isE=exCats["b_"+b.id],hs=b.subs&&b.subs.length>0;
+  const sub=hs&&isE?`<div class="exp-cat-subs" style="margin-top:10px;padding:8px 0 0 0;border-top:1px solid var(--border)">${b.subs.map(s=>{const sper=ffxSubPeriod(b,s),ss=getSpent(sper,pDate,b.cat,s.name),sp=s.limit>0?ss/s.limit:0,so=s.limit>0&&ss>s.limit,st=so?"over":P.cur&&sper===bp&&sp>P.frac+0.10?"ahead":"ok",sc=ffxStateColor(st,ss);return`<div class="mb8" style="cursor:pointer" role="button" tabindex="0" onclick="event.stopPropagation();scOpen('${escJs(b.cat)}','expense','${escJs(s.name)}','${sper}')"><div class="flex-b fz10"><span class="muted">${esc(s.name)}${sper!==bp?" ("+PERIOD_LABELS[sper]+")":""} ›</span><span><span style="color:${sc}">${fmtK(ss)}</span> / ${fmtK(s.limit)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,sp*100)}%;background:${sc}"></div></div></div>`;}).join("")}</div>`:"";
   const paceLine=!P.cur?"":P.state==="over"?`<span class="red fw7">▲ Over budget</span>`:P.state==="ahead"?`<span class="warn fw7">▲ Ahead of pace</span>${P.projected?` · on course for ${fmtK(P.projected)}`:""}`:`<span class="green fw7">✓ On pace</span>${P.perDay>0?` · ${fmtK(P.perDay)}/day for ${P.daysLeft} day${P.daysLeft===1?"":"s"}`:""}`;
-  return`<div class="card anim-card ffx-bcard ${P.state}" style="animation-delay:${i*45}ms"><div class="flex-b" style="cursor:pointer" onclick="scOpen('${escJs(b.cat)}','expense',null,'${bp}')" role="button" tabindex="0" aria-label="Show ${esc(b.cat)} transactions"><div class="flex g6" style="min-width:0"><div class="cat-dot" style="background:${clr(b.cat)}"></div><span class="fw7 fz13 ellip">${esc(b.cat)}</span><span class="rec-badge">${PERIOD_LABELS[bp]}</span>${b.rollover?`<span class="rec-badge" title="Carry starts ${esc(b.rolloverStart||"")}">&#8635;</span>`:""}${hs?`<button class="sc-chev" onclick="event.stopPropagation();toggleCat('b_${b.id}')" aria-label="${isE?"Hide":"Show"} subcategory limits" aria-expanded="${isE?"true":"false"}">${isE?"&#9650;":"&#9660;"}</button>`:""}</div><div class="flex g6"><button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="event.stopPropagation();viewBudgetTx('${escJs(b.cat)}')" title="View transactions" aria-label="View ${esc(b.cat)} transactions">&#128269;</button><button class="ffx-limit" onclick="event.stopPropagation();ffxEditBudget('${escJs(b.id)}')" aria-label="Edit ${esc(b.cat)} budget">${base>0?fmt(P.eff):"Set limit"} ✎</button></div></div>
-    ${base>0?`<div class="flex-b fz10 muted mt4 mb4"><span style="color:${col}">${fmt(P.spent)} spent</span><span>${Math.round(P.pct)}% · ${P.state==="over"?"Over "+fmtK(P.spent-P.eff):fmtK(P.eff-P.spent)+" left"}</span></div><div class="bar-track ffx-bt"><div class="bar-fill" style="width:${Math.min(100,P.pct)}%;background:${col};height:100%"></div>${P.cur&&P.frac<1?`<i class="ffx-tick" style="left:${P.frac*100}%" title="Where you'd be if spending were even"></i>`:""}</div>${paceLine?`<div class="fz10 mt6">${paceLine}</div>`:""}${isRollup?`<div class="fz9 muted mt4">Total of ${b.subs.length} subcategory limit${b.subs.length>1?"s":""} below</div>`:""}`:`<div class="fz10 muted mt4 mb4">${fmt(P.spent)} spent · no limit set</div>`}${sub}</div>`;
+  return`<div class="card anim-card ffx-bcard ${P.state}" style="animation-delay:${i*45}ms"><div class="flex-b" style="cursor:pointer" onclick="scOpen('${escJs(b.cat)}','expense',null,'${bp}')" role="button" tabindex="0" aria-label="Show ${esc(b.cat)} transactions"><div class="flex g6" style="min-width:0"><div class="cat-dot" style="background:${clr(b.cat)}"></div><span class="fw7 fz13 ellip">${esc(b.cat)}</span><span class="rec-badge">${PERIOD_LABELS[bp]}</span>${b.rollover?`<span class="rec-badge" title="Carry starts ${esc(fmtDMY(b.rolloverStart||""))}">&#8635;</span>`:""}${hs?`<button class="sc-chev" onclick="event.stopPropagation();toggleCat('b_${b.id}')" aria-label="${isE?"Hide":"Show"} subcategory limits" aria-expanded="${isE?"true":"false"}">${isE?"&#9650;":"&#9660;"}</button>`:""}</div><div class="flex g6"><button class="btn btn-g btn-sm" style="padding:4px 8px" onclick="event.stopPropagation();viewBudgetTx('${escJs(b.cat)}')" title="View transactions" aria-label="View ${esc(b.cat)} transactions">&#128269;</button><button class="ffx-limit" onclick="event.stopPropagation();ffxEditBudget('${escJs(b.id)}')" aria-label="Edit ${esc(b.cat)} budget">${base>0?fmt(P.eff):"Set limit"} ✎</button></div></div>
+    ${base>0?`<div class="flex-b fz10 muted mt4 mb4"><span style="color:${col}">${fmt(P.spent)} spent</span><span>${Math.round(P.pct)}% · ${P.state==="over"?"Over "+fmtK(P.spent-P.eff):fmtK(P.eff-P.spent)+" left"}</span></div><div class="bar-track ffx-bt"><div class="bar-fill" style="width:${Math.min(100,P.pct)}%;background:${col};height:100%"></div>${P.cur&&P.frac<1?`<i class="ffx-tick" style="left:${P.frac*100}%" title="Where you'd be if spending were even"></i>`:""}</div>${paceLine?`<div class="fz10 mt6">${paceLine}</div>`:""}${isRollup?`<div class="fz9 muted mt4">Total of ${b.subs.length} subcategory limit${b.subs.length>1?"s":""} below</div>`:""}${bp!==mode?`<div class="fz9 muted mt4">Counts as ${ffxPerWord(P.eff,bp,mode)} in the total above</div>`:""}`:`<div class="fz10 muted mt4 mb4">${fmt(P.spent)} spent · no limit set</div>`}${sub}</div>`;
 }
 function ffxBudgetSummaryHTML(items){
   const act=items.filter(x=>x.P.eff>0);if(!act.length)return"";
-  const limit=act.reduce((s,x)=>s+x.P.eff,0),spent=act.reduce((s,x)=>s+x.P.spent,0),left=limit-spent;
-  const perDay=act.reduce((s,x)=>s+x.P.perDay,0),frac=act.reduce((s,x)=>s+x.P.eff*x.P.frac,0)/limit,pct=limit>0?spent/limit*100:0;
+  const mode=ffxPlanMode(),r=getRangeFor(mode,pDate),today=ffxToday(),{limit,spent}=ffxPlanTotals(mode,pDate),left=limit-spent;
+  const total=ffxDaysBetween(r.startStr,r.endStr)+1,cur=today>=r.startStr&&today<=r.endStr,done=today<r.startStr?0:cur?ffxDaysBetween(r.startStr,today)+1:total;
+  const frac=done/total,perDay=cur&&left>0?left/(total-done+1):0,pct=limit>0?spent/limit*100:spent>0?100:0,mixed=act.some(x=>(x.b.period||"month")!==mode||ffxHasMixedSubs(x.b));
   const st=left<0?"over":pct/100>frac+0.10?"ahead":"ok",col=ffxStateColor(st,spent);
   const cnt={over:items.filter(x=>x.P.state==="over").length,ahead:items.filter(x=>x.P.state==="ahead").length,ok:items.filter(x=>x.P.state==="ok"&&x.P.eff>0).length};
   const f=ffxState.budFilter||"";
   const chip=(k,l,n,cls)=>`<button class="ffx-hchip ${f===k?"on":""} ${cls||""}" aria-pressed="${f===k}" onclick="ffxBudFilter('${k}')">${l} <i>${n}</i></button>`;
-  return`<div class="card ffx-bsum ${st}"><div class="ffx-eyebrow">${left>=0?"Left across your budgets":"Over across your budgets"}</div>
+  return`<div class="card ffx-bsum ${st}"><div class="ffx-eyebrow">${left>=0?"Left across your budgets":"Over across your budgets"} · ${esc(ffxPeriodLabel(mode,pDate))}</div>
     <div class="ffx-left ${left<0?"bad":st==="ahead"?"warn":"good"}">${fmt(Math.abs(left))}</div>
     <div class="fz11 muted">${left>=0&&perDay>0?`<b class="${st==="ahead"?"warn":"green"}">${fmtK(perDay)}/day</b> available · `:""}${st==="over"?"▲ over your plan":st==="ahead"?"▲ spending faster than planned":"✓ on pace"}</div>
     <div class="bar-track ffx-bt mt8"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${col};height:100%"></div>${frac<1?`<i class="ffx-tick" style="left:${frac*100}%"></i>`:""}</div>
-    <div class="flex-b fz10 muted mt4"><span>${fmtK(spent)} spent of ${fmtK(limit)}</span><span>${Math.round(pct)}% used</span></div>
+    <div class="flex-b fz10 muted mt4"><span>${fmtK(spent)} spent of ${fmtK(limit)}</span><span>${Math.round(pct)}% used</span></div>${mixed?`<div class="fz9 muted mt4">Budgets with other periods are counted at their share of this ${FFP_WORD[mode]}. <button class="ffx-link" style="font-size:inherit;padding:0" onclick="ffxPlanSheet()">See the monthly split</button></div>`:""}
     <div class="ffx-hchips" style="padding-top:10px">${chip("over","▲ Over",cnt.over,"bad")}${chip("ahead","⚠ Ahead of pace",cnt.ahead,"warnc")}${chip("ok","✓ On pace",cnt.ok)}</div></div>`;
 }
 function ffxQuickLimit(cat){
@@ -1759,7 +1764,7 @@ function ffxSaveBudget(){
   if(!raw.disabled&&!(lim>0))return alert("Enter a limit above zero");
   if(b){
     const before=JSON.stringify([b.limit,b.period,b.rollover]);
-    if(!raw.disabled)b.limit=lim;b.period=per;b.rollover=roll;
+    if(!raw.disabled)b.limit=lim;b.period=per;b.rollover=roll;(b.subs||[]).forEach(s=>{if(s.period===per)delete s.period;});
     if(before!==JSON.stringify([b.limit,b.period,b.rollover])){b.rolloverStart=getRangeFor(per,new Date()).startStr;b.rolloverPeriod=per;}
   }else{
     if(budgets.some(x=>x.cat===cat))return alert("A budget for this category already exists");
@@ -1774,7 +1779,9 @@ function ffxBudgetAlertHTML(){
 }
 
 function ffxBudgetPill(cat){
-  if(typeof statsType==="undefined"||statsType!=="expense")return"";
+  if(typeof statsType==="undefined")return"";
+  if(statsType==="income"){const p=ffxPlans().find(x=>x.cat===cat);if(!p)return"";const x=ffxIncomeIn(p,ffxPlanMode(),pDate);return x.expected>0?`<span class="ffx-bpill ok">${Math.round(x.received/x.expected*100)}% of expected</span>`:"";}
+  if(statsType!=="expense")return"";
   const b=budgets.find(x=>x.cat===cat&&budgetBaseLimit(x)>0);if(!b)return"";
   const P=ffxBudgetPace(b,b.period||"month",pDate);return`<span class="ffx-bpill ${P.state}">${Math.round(P.pct)}% of budget</span>`;
 }
@@ -1957,7 +1964,7 @@ function ffxProjectReportText(p){
   return[`📋 ${p.name} — project report`,`${projectStatusLabel(p.status)} · started ${fmtDMY(p.startDate)}${p.expectedEndDate?" · due "+fmtDMY(p.expectedEndDate):""}`,"",
     `Budget: ${fmt(n.budget)}`,`Funding received: ${fmt(n.funded)}`,`Spent: ${fmt(n.spent)}`,`Committed: ${fmt(n.committed)}`,`Balance: ${fmt(n.balance)}`,`Budget remaining: ${fmt(n.remaining)}`,
     ...(top.length?["","Where it went:",...top.map(([c,v])=>`• ${c}: ${fmt(v)}`)]:[]),
-    ...(ms.length?["",`Milestones: ${done}/${ms.length} done`,...ms.map(m=>`${m.done?"✅":"⬜"} ${m.title}${m.due?" (due "+m.due+")":""}`)]:[]),"","Made with FinanceFlow"].join("\n");
+    ...(ms.length?["",`Milestones: ${done}/${ms.length} done`,...ms.map(m=>`${m.done?"✅":"⬜"} ${m.title}${m.due?" (due "+fmtDMY(m.due)+")":""}`)]:[]),"","Made with FinanceFlow"].join("\n");
 }
 function ffxShareProjectReport(id){const p=projects.find(x=>x.id===id);if(p)ffxShareText(ffxProjectReportText(p));}
 function ffxExportProjectCsv(id){
@@ -2063,7 +2070,7 @@ function ffxImportPlan(rows,opts){
   const map=ffxImportMap(rows[0]),body=rows.slice(1);
   if(map.date<0||map.amount<0)return{error:"Couldn't find Date and Amount columns in that file."};
   // date order
-  let order=opts.order;if(!order){let a12=false,b12=false;body.slice(0,2000).forEach(r=>{const m=String(r[map.date]||"").match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.]\d{2,4}/);if(m){if(+m[1]>12)a12=true;if(+m[2]>12)b12=true;}});order=a12?"dmy":b12?"mdy":"dmy";opts.ambiguous=!a12&&!b12&&body.some(r=>/^\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}/.test(String(r[map.date]||"")));opts.order=order;}
+  let order=opts.order;if(!order){const g=ffDateOrder(body.slice(0,2000).map(r=>r[map.date]),ffxToday());opts.order=order=g.order;opts.ambiguous=!g.sure;}
   const EC=getEC(),IC=getIC(),ci=(o,n)=>Object.keys(o).find(k=>k.toLowerCase()===String(n).toLowerCase());
   const items=[],skip={transfer:0,invalid:0,dup:0},newAcc=new Set(),newCat=new Set(),accIdx=new Map(accounts.map(a=>[a.name.trim().toLowerCase(),a]));
   const exist=new Map();txns.forEach(t=>{const k=[t.date,t.accountId,t.type,Number(t.amount).toFixed(2),(t.description||"").toLowerCase()].join("|");exist.set(k,(exist.get(k)||0)+1);});
@@ -2108,7 +2115,7 @@ function ffxImportPreview(){
   if(plan.error)return box(`<div class="msg msg-err" style="display:block">${esc(plan.error)}</div><div class="fz11 muted mt8">Export your data as CSV from the other app (it needs at least a date and an amount for each row).</div>`);
   const n=plan.items.length,sk=plan.skip;
   box(`<div class="fz12 mb8">Found <b>${plan.total}</b> rows in “${esc(ffxImp.name)}” · looks like <b>${esc(plan.format)}</b></div>
-    <div class="ffx-ssum mb10"><div><span>To import</span><b>${n}</b></div><div><span>Dates</span><b style="font-size:11px">${n?esc(plan.range[0])+"<br>→ "+esc(plan.range[1]):"—"}</b></div><div><span>Skipped</span><b>${sk.dup+sk.transfer+sk.invalid}</b></div></div>
+    <div class="ffx-ssum mb10"><div><span>To import</span><b>${n}</b></div><div><span>Dates</span><b style="font-size:11px">${n?ffLong(plan.range[0])+"<br>→ "+ffLong(plan.range[1]):"—"}</b></div><div><span>Skipped</span><b>${sk.dup+sk.transfer+sk.invalid}</b></div></div>
     ${sk.dup||sk.transfer||sk.invalid?`<div class="fz10 muted mb8">Skipped: ${sk.dup} already in FinanceFlow, ${sk.transfer} transfers (add those by hand), ${sk.invalid} unreadable rows.</div>`:""}
     ${plan.newAcc.length?`<div class="fz11 mb6">New accounts to create: <b>${plan.newAcc.map(esc).join(", ")}</b></div>`:""}
     ${plan.newCat.length?`<div class="fz11 mb6">New categories to create: <b>${plan.newCat.slice(0,12).map(x=>esc(x.slice(2))).join(", ")}${plan.newCat.length>12?" …":""}</b></div>`:""}
@@ -2291,7 +2298,7 @@ function ffdpPrepare(root){if(!_ffdpNative)return;try{(root||document).querySele
   let iso=_ffdpNative.get.call(el)||el.getAttribute("value")||"";
   el.setAttribute("data-ffdp","1");el.type="text";el.readOnly=true;el.setAttribute("inputmode","none");el.setAttribute("autocomplete","off");
   if(!el.placeholder)el.placeholder="dd-mm-yyyy";
-  Object.defineProperty(el,"value",{configurable:true,get(){return iso;},set(v){iso=FinanceCore.date(String(v||""))?String(v):"";_ffdpNative.set.call(el,iso?fmtDMY(iso):"");}});
+  Object.defineProperty(el,"value",{configurable:true,get(){return iso;},set(v){iso=FinanceCore.date(String(v||""))?String(v):"";_ffdpNative.set.call(el,iso?fmtDMY(iso)+" "+MO[Number(iso.slice(5,7))-1]:"");}});
   el.value=iso;
 });}catch(e){}}
 function ffdpOpen(el){
@@ -2344,3 +2351,212 @@ function goalToProject(id){
   showToast("📁 “"+g.name+"” is now a project","green");
 }
 const goalActive=g=>!g.projectId;
+
+// ════════════════ One plan, any period: converting budgets between week / month / quarter / year ════════════════
+// Every "across all budgets" figure (Home, Budgets, widget, zero-based) goes through ffxBudgetIn, so a
+// yearly ₦1.2M limit counts as ₦100k in a month and never as ₦1.2M.
+const FFP_YEAR={week:52,month:12,quarter:4,year:1};
+const FFP_WORD={week:"week",month:"month",quarter:"quarter",year:"year"};
+function ffxConv(v,from,to){v=Number(v)||0;return!FFP_YEAR[from]||!FFP_YEAR[to]||from===to?v:v*FFP_YEAR[from]/FFP_YEAR[to];}
+const ffxPlanMode=()=>FFP_YEAR[pMode]?pMode:"month";
+const ffxSubPeriod=(b,s)=>FFP_YEAR[s.period]?s.period:(b.period||"month");
+const ffxHasMixedSubs=b=>!(b.limit>0)&&!b.rollover&&(b.subs||[]).some(s=>s.limit>0&&ffxSubPeriod(b,s)!==(b.period||"month"));
+const ffxSpentRange=(cat,sub,from,to)=>from>to?0:ffSpendBetween(cat,sub,from,to)+ffsBudgetForeignSpent(cat,sub,from,to);
+// The separate limits inside a budget. A budget made only of subcategory limits has one line each,
+// because each of those can reset on its own schedule.
+function ffxBudgetLines(b,date){
+  const bp=b.period||"month";
+  if(!(b.limit>0)&&!b.rollover)return(b.subs||[]).filter(s=>s.limit>0).map(s=>({cat:b.cat,sub:s.name,bp:ffxSubPeriod(b,s),limit:Number(s.limit),spent:(f,t)=>ffxSpentRange(b.cat,s.name,f,t)}));
+  const base=budgetBaseLimit(b);if(!(base>0))return[];
+  return[{cat:b.cat,sub:"",bp,limit:budgetEffLimit(b,bp,date),spent:(f,t)=>b.limit>0?ffxSpentRange(b.cat,"",f,t):(b.subs||[]).reduce((s,x)=>s+ffxSpentRange(b.cat,x.name,f,t),0)}];
+}
+// One limit seen through a period. When the limit covers a longer time than the period (a yearly
+// limit in a month view), its share is limit ÷ 12, but never more than what is still left of the
+// year; and a big payment that fits inside the yearly limit only uses up this month's share, it
+// doesn't make the month look overspent. Going past the yearly limit itself does.
+function ffxLineIn(line,mode,date,upto){
+  const r=getRangeFor(mode,date),end=upto&&upto<r.endStr?upto:r.endStr,actual=line.spent(r.startStr,end);
+  if(FFP_YEAR[line.bp]>=FFP_YEAR[mode])return{limit:ffxConv(line.limit,line.bp,mode),spent:actual,actual,covered:0};
+  const P=getRangeFor(line.bp,date),before=line.spent(P.startStr,ffxAddDays(r.startStr,-1));
+  const limit=Math.min(ffxConv(line.limit,line.bp,mode),Math.max(0,line.limit-before));
+  const past=Math.max(0,before+actual-line.limit)-Math.max(0,before-line.limit),spent=Math.min(actual,limit)+Math.max(0,past);
+  return{limit,spent,actual,covered:Math.max(0,actual-spent)};
+}
+function ffxBudgetIn(b,mode,date,upto){
+  return ffxBudgetLines(b,date).reduce((s,l)=>{const x=ffxLineIn(l,mode,date,upto);s.limit+=x.limit;s.spent+=x.spent;s.actual+=x.actual;s.covered+=x.covered;return s;},{limit:0,spent:0,actual:0,covered:0});
+}
+function ffxPlanTotals(mode,date){
+  const t={limit:0,spent:0};budgets.forEach(b=>{const x=ffxBudgetIn(b,mode,date);t.limit+=x.limit;t.spent+=x.spent;});
+  t.limit=FinanceCore.round(t.limit);t.spent=FinanceCore.round(t.spent);return t;
+}
+const ffxPerWord=(v,bp,mode)=>`${fmtK(ffxConv(v,bp,mode))}/${FFP_WORD[mode]}`;
+
+// "How is this worked out?" — every limit, its own period and its share, with the period editable
+// right there (a yearly amount saved as Monthly is the usual reason the total looks too big).
+function ffxPlanSheet(){
+  const now=new Date(),rows=[];
+  budgets.forEach(b=>ffxBudgetLines(b,now).forEach(l=>rows.push({b,l,x:ffxLineIn(l,"month",now)})));
+  rows.sort((p,q)=>q.x.limit-p.x.limit);
+  const tot=rows.reduce((s,r)=>({l:s.l+r.x.limit,s:s.s+r.x.spent}),{l:0,s:0});
+  $("modal-container").innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal modal-lg" onclick="event.stopPropagation()"><div class="modal-handle"></div>
+    <div class="flex-b mb8"><span class="fz16 fw7">This month's budget</span><button class="btn" style="padding:2px;color:var(--muted)" aria-label="Close" onclick="showModal('close')">&#10005;</button></div>
+    <div class="fz11 muted mb10">Yearly limits count as 1/12, quarterly as 1/3 and weekly as 52/12. If an amount below has the wrong period, change it here.</div>
+    <div style="max-height:55vh;overflow:auto">${rows.map(({b,l,x})=>`<div class="bud-item"><div class="flex-b"><span class="fz12 fw7 ellip">${catIcon(l.cat)} ${esc(l.sub?l.cat+" › "+l.sub:l.cat)}</span><span class="fz12 fw7">${fmt(x.limit)}</span></div>
+      <div class="flex-b mt6"><span class="fz10 muted">${fmtK(l.limit)} each ${FFP_WORD[l.bp]} · ${fmtK(x.spent)} spent${x.covered>0.5?`<br>${fmtK(x.covered)} more came out of the rest of the ${FFP_WORD[l.bp]}`:""}</span><select class="inp" style="width:112px;font-size:12px;padding:6px 8px" aria-label="Period for ${esc(l.sub||l.cat)}" onchange="ffxSetLinePeriod('${escJs(b.id)}','${escJs(l.sub)}',this.value)">${Object.entries(PERIOD_LABELS).map(([k,v])=>`<option value="${k}" ${k===l.bp?"selected":""}>${v}</option>`).join("")}</select></div></div>`).join("")||`<div class="fz11 muted">No budgets with a limit yet.</div>`}</div>
+    <div class="divider"></div><div class="flex-b fz12 fw7"><span>Total for the month</span><span>${fmt(tot.l)}</span></div><div class="flex-b fz11 muted mt4"><span>Counted as spent</span><span>${fmt(tot.s)}</span></div>
+    <button class="btn btn-g w100 mt12" style="justify-content:center" onclick="showModal('close');goTo('budgets')">Open Budgets</button></div></div>`;
+}
+function ffxSetLinePeriod(id,sub,per){
+  const b=budgets.find(x=>x.id===id);if(!b||!FFP_YEAR[per])return;
+  if(sub){const s=(b.subs||[]).find(x=>x.name===sub);if(!s)return;if(per===(b.period||"month"))delete s.period;else s.period=per;}
+  else{b.period=per;(b.subs||[]).forEach(s=>{if(s.period===per)delete s.period;});}
+  b.rolloverStart=getRangeFor(b.period||"month",new Date()).startStr;b.rolloverPeriod=b.period||"month";
+  save();render();ffxPlanSheet();haptic("light");
+}
+
+// ════════════════ Expected income (income budgets) ════════════════
+const ffxPlans=()=>ffx.incomePlans||(ffx.incomePlans=[]);
+const ffxIncomeRange=(cat,from,to)=>from>to?0:txns.reduce((s,t)=>t.type==="income"&&t.category===cat&&t.date>=from&&t.date<=to?s+ffxPA(t):s,0);
+function ffxIncomeIn(p,mode,date){
+  const x=ffxLineIn({bp:p.period||"month",limit:Number(p.limit)||0,spent:(f,t)=>ffxIncomeRange(p.cat,f,t)},mode,date);
+  return{expected:x.limit,received:x.actual,left:Math.max(0,x.limit-x.actual)};
+}
+function ffxIncomeTotals(mode,date){
+  const r=getRangeFor(mode,date),t={expected:0,received:0,left:0,all:0,n:ffxPlans().length};
+  ffxPlans().forEach(p=>{const x=ffxIncomeIn(p,mode,date);t.expected+=x.expected;t.received+=x.received;t.left+=x.left;});
+  t.all=txns.reduce((s,x)=>x.type==="income"&&x.date>=r.startStr&&x.date<=r.endStr?s+ffxPA(x):s,0);
+  for(const k of["expected","received","left","all"])t[k]=FinanceCore.round(t[k]);return t;
+}
+function ffxIncomeAvg(cat){
+  let tot=0,n=0;for(let i=1;i<=3;i++){const p=ffxMonthRange(-i),v=ffxIncomeRange(cat,p.start,p.end);if(v>0){tot+=v;n++;}}
+  if(!n){const p=ffxMonthRange(0);tot=ffxIncomeRange(cat,p.start,p.end);n=1;}
+  return tot>0?Math.round(tot/n):0;
+}
+function ffxBudSide(s){ffxState.budSide=s;budgetManageOpen=false;haptic("light");render();}
+function ffxBudTabs(){const inc=ffxState.budSide==="inc";return`<div class="tab-row mb10"><button class="tab-btn ${inc?"":"active"}" aria-pressed="${!inc}" onclick="ffxBudSide('exp')">Spending</button><button class="tab-btn ${inc?"active":""}" aria-pressed="${inc}" onclick="ffxBudSide('inc')">Income</button></div>`;}
+// Expected income next to planned spending, for the period on screen.
+function ffxPlanBalanceHTML(mode,date){
+  const i=ffxIncomeTotals(mode,date);if(!i.n)return"";
+  const b=ffxPlanTotals(mode,date),net=i.expected-b.limit;
+  return`<div class="card"><div class="fz12 fw7 mb8">Plan for ${esc(ffxPeriodLabel(mode,date))}</div>
+    <div class="ffx-row"><span class="fz11 muted">Expected income</span><span class="fz12 fw7 green">${fmt(i.expected)}</span></div>
+    <div class="ffx-row"><span class="fz11 muted">Budgeted spending</span><span class="fz12 fw7 red">${fmt(b.limit)}</span></div>
+    <div class="ffx-row"><span class="fz12 fw7">${net>=0?"Left to save":"Budgets exceed income by"}</span><span class="fz13 fw8 ${net>=0?"green":"red"}">${fmt(Math.abs(net))}</span></div></div>`;
+}
+function ffxIncomeHTML(){
+  const mode=ffxPlanMode(),r=getRangeFor(mode,pDate),t=ffxIncomeTotals(mode,pDate),plans=ffxPlans(),have=new Set(plans.map(p=>p.cat));
+  const other={};txns.forEach(x=>{if(x.type==="income"&&x.date>=r.startStr&&x.date<=r.endStr&&!have.has(x.category))other[x.category]=(other[x.category]||0)+ffxPA(x);});
+  const oth=Object.entries(other).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]),pct=t.expected>0?t.received/t.expected*100:0;
+  const add=`<button class="btn btn-p w100 mb12" style="justify-content:center;padding:12px" onclick="ffxEditIncome()">+ Add expected income</button>`;
+  const sum=plans.length?`<div class="card ffx-bsum"><div class="ffx-eyebrow">${t.left>0?"Income still to come":"Expected income received"}</div><div class="ffx-left good">${fmt(t.left>0?t.left:t.received)}</div>
+    <div class="bar-track ffx-bt mt8"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:var(--green);height:100%"></div></div>
+    <div class="flex-b fz10 muted mt4"><span>${fmtK(t.received)} received of ${fmtK(t.expected)} expected</span><span>${Math.round(pct)}%</span></div></div>`
+    :`<div class="card tac" style="padding:24px"><div style="font-size:30px" class="mb8">💵</div><div class="fz13 fw7 mb4">Plan the money coming in</div><div class="fz11 muted">Set what you expect from salary, business or anything else. The app compares it with what arrives and with your spending budgets.</div></div>`;
+  const cards=plans.map(p=>{const x=ffxIncomeIn(p,mode,pDate),pc=x.expected>0?x.received/x.expected*100:x.received>0?100:0,bp=p.period||"month";
+    return`<div class="card ffx-bcard"><div class="flex-b" style="cursor:pointer" role="button" tabindex="0" aria-label="Show ${esc(p.cat)} income" onclick="scOpen('${escJs(p.cat)}','income')"><div class="flex g6" style="min-width:0"><div class="cat-dot" style="background:${clr(p.cat)}"></div><span class="fw7 fz13 ellip">${esc(p.cat)}</span><span class="rec-badge">${PERIOD_LABELS[bp]}</span></div><button class="ffx-limit" onclick="event.stopPropagation();ffxEditIncome('${escJs(p.id)}')" aria-label="Edit expected ${esc(p.cat)}">${fmt(p.limit)} ✎</button></div>
+      <div class="flex-b fz10 muted mt4 mb4"><span class="green">${fmt(x.received)} received</span><span>${x.left>0?fmtK(x.left)+" to come":x.received>x.expected?"✓ "+fmtK(x.received-x.expected)+" above plan":"✓ All received"}</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pc)}%;background:var(--green)"></div></div>
+      ${bp!==mode?`<div class="fz9 muted mt6">Counts as ${fmtK(x.expected)} for ${esc(ffxPeriodLabel(mode,pDate))}</div>`:""}</div>`;}).join("");
+  return sum+ffxPlanBalanceHTML(mode,pDate)+cards+add+(oth.length?`<div class="card"><div class="fz12 fw7 mb4">Income without a plan</div>${oth.slice(0,6).map(([c,v])=>`<div class="ffx-row"><div style="min-width:0"><div class="fz12 fw6 ellip">${catIcon(c)} ${esc(c)}</div><div class="fz10 muted">${fmt(v)}</div></div><button class="btn btn-sm btn-g" onclick="ffxEditIncome(null,'${escJs(c)}')">Set expected</button></div>`).join("")}</div>`:"");
+}
+function ffxEditIncome(id,cat){
+  const p=id?ffxPlans().find(x=>x.id===id):null;if(id&&!p)return;
+  const have=new Set(ffxPlans().map(x=>x.cat)),cats=Object.keys(getIC()).filter(c=>p?c===p.cat||!have.has(c):!have.has(c));
+  if(p&&!cats.includes(p.cat))cats.unshift(p.cat);
+  if(!cats.length)return showToast("Every income category already has an expected amount","warn");
+  const cur=p?p.cat:cats.includes(cat)?cat:cats[0],sug=p?0:ffxIncomeAvg(cur);window._incId=id||null;
+  $("modal-container").innerHTML=`<div class="modal-bg" onclick="showModal('close')"><div class="modal" onclick="event.stopPropagation()"><div class="modal-handle"></div>
+    <div class="flex-b mb12"><span class="fz16 fw7">${p?"Edit":"Add"} expected income</span><button class="btn" style="padding:2px;color:var(--muted)" aria-label="Close" onclick="showModal('close')">&#10005;</button></div>
+    <label class="edit-label" for="incCat">Category</label><select class="inp mb8" id="incCat" ${p?"":`onchange="ffxIncomeSuggest()"`}>${cats.map(c=>`<option value="${esc(c)}" ${c===cur?"selected":""}>${esc(c)}</option>`).join("")}</select>
+    <label class="edit-label" for="incAmt">Amount you expect (${esc(currency.symbol)})</label><input class="inp mb4" id="incAmt" inputmode="decimal" oninput="formatAmountInput(this)" value="${(p?p.limit:sug)?Number(p?p.limit:sug).toLocaleString("en-US",{maximumFractionDigits:2}):""}" placeholder="e.g. 750,000">
+    <div class="fz10 accent mb8" id="incSug">${sug?"✨ Your recent monthly average":""}</div>
+    <label class="edit-label" for="incPer">How often</label><select class="inp mb12" id="incPer">${Object.entries(PERIOD_LABELS).map(([k,v])=>`<option value="${k}" ${(p?p.period||"month":"month")===k?"selected":""}>${v}</option>`).join("")}</select>
+    <button class="btn btn-p w100" style="justify-content:center;padding:13px" onclick="ffxSaveIncome()">Save</button>
+    ${p?`<button class="btn btn-rd w100 mt8" style="justify-content:center" onclick="ffxDeleteIncome('${escJs(p.id)}')">Delete</button>`:""}</div></div>`;
+}
+function ffxIncomeSuggest(){const v=ffxIncomeAvg($("incCat").value);$("incAmt").value=v?v.toLocaleString("en-US"):"";$("incSug").textContent=v?"✨ Your recent monthly average":"";}
+function ffxSaveIncome(){
+  const cat=$("incCat").value,limit=parseAmount($("incAmt").value),period=$("incPer").value;
+  if(!Object.hasOwn(getIC(),cat)&&!ffxPlans().some(x=>x.id===window._incId&&x.cat===cat))return alert("Choose an income category");
+  if(!(limit>0))return alert("Enter an amount above zero");
+  const p=ffxPlans().find(x=>x.id===window._incId);
+  if(ffxPlans().some(x=>x.cat===cat&&x!==p))return alert("That category already has an expected amount");
+  if(p)Object.assign(p,{cat,limit,period});else ffxPlans().push({id:uid(),cat,limit,period});
+  save();showModal("close");render();haptic("success");showToast("💵 Expected income saved","green");
+}
+function ffxDeleteIncome(id){
+  const i=ffxPlans().findIndex(x=>x.id===id);if(i<0)return;const gone=ffxPlans().splice(i,1)[0];
+  save();showModal("close");render();showUndoToast("Expected income removed",()=>{ffxPlans().push(gone);save();});
+}
+
+// ════════════════ Date order: reading statements, and repairing swapped dates ════════════════
+const ffLong=iso=>{const d=FinanceCore.date(iso);return d?d.getDate()+" "+MO[d.getMonth()]+" "+d.getFullYear():String(iso||"");};
+// 2026-01-10 ⇄ 2026-10-01. Null when the day can't be a month, or swapping changes nothing.
+function ffSwapDay(iso){const m=String(iso||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);return m&&+m[3]<=12&&m[2]!==m[3]?m[1]+"-"+m[3]+"-"+m[2]:null;}
+// Works out from a whole column whether numeric dates are day-first or month-first. A day above 12
+// settles it; otherwise the order that isn't in the future and runs smoothly wins, and the caller
+// is told it was a guess (sure:false).
+function ffDateOrder(values,today){
+  const p=[];values.forEach(v=>{const m=String(v||"").trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})(?!\d)/);if(m)p.push([+m[1],+m[2],+m[3]<100?+m[3]+2000:+m[3]]);});
+  const a=p.filter(x=>x[0]>12).length,b=p.filter(x=>x[1]>12).length;
+  if(!p.length||(a&&!b))return{order:"dmy",sure:true};
+  if(b&&!a)return{order:"mdy",sure:true};
+  if(a&&b)return{order:a>=b?"dmy":"mdy",sure:false};
+  const score=mdy=>{let c=0,prev=null;p.forEach(([x,y,z])=>{const iso=mdy?ffxIsoOk(z,x,y):ffxIsoOk(z,y,x);if(!iso)return;if(iso>today)c+=400;if(prev)c+=Math.abs(ffxDaysBetween(prev,iso));prev=iso;});return c;};
+  return{order:score(true)<score(false)*0.5?"mdy":"dmy",sure:p.every(x=>x[0]===x[1])};
+}
+// Entry ids start with the moment they were created.
+function ffIdTime(id){const s=String(id||"");if(!/^[0-9a-z]{10,14}$/.test(s))return 0;const t=parseInt(s.slice(0,8),36);return t>15e11&&t<=Date.now()+FFX_DAY?t:0;}
+function ffImportBatches(){
+  const m=new Map();
+  txns.forEach((t,i)=>{
+    const imp=t.importBatchId||(/^Import \(/.test(t.source||"")&&ffIdTime(t.id)?t.source+"|"+Math.floor(ffIdTime(t.id)/6e4):"");if(!imp||!FinanceCore.date(t.date))return;
+    if(!m.has(imp)){const h=importHistory.find(x=>x.id===t.importBatchId);m.set(imp,{key:imp,name:h?h.filename:t.source||"Imported file",made:h&&!isNaN(new Date(h.importedAt))?toLocalISODate(new Date(h.importedAt)):ffIdTime(t.id)?toLocalISODate(new Date(ffIdTime(t.id))):ffxToday(),rows:[]});}
+    m.get(imp).rows.push({t,at:Number(t.statementRow)||i});
+  });
+  m.forEach(g=>g.rows.sort((x,y)=>x.at-y.at));return[...m.values()];
+}
+let _dsMemo=null,_dsKey="";
+// Statements run in date order, so a file whose dates zig-zag as stored but run smoothly once some
+// are swapped was read with day and month the wrong way round. Picks, row by row, the reading that
+// gives the shortest path through the file. Hand-entered rows are compared with the day they were added.
+function ffDateSuspects(){
+  const key=ffxVer+"|"+txns.length+"|"+ffxToday();if(_dsMemo&&_dsKey===key&&_dsMemo.ref===txns)return _dsMemo.groups;
+  const groups=[],inBatch=new Set();
+  ffImportBatches().forEach(g=>{
+    g.rows.forEach(r=>inBatch.add(r.t.id));if(g.rows.length<3)return;
+    const limit=ffxAddDays(g.made,1),opts=g.rows.map(({t})=>{const o=[[t.date,t.date>limit?400:0]],s=t.dateChecked?null:ffSwapDay(t.date);if(s)o.push([s,(s>limit?400:0)+0.25]);return o;});
+    let cost=opts[0].map(o=>o[1]);const back=[];
+    for(let i=1;i<opts.length;i++){const bk=[];cost=opts[i].map((o,k)=>{let best=Infinity;opts[i-1].forEach((q,j)=>{const c=cost[j]+Math.abs(ffxDaysBetween(q[0],o[0]));if(c<best){best=c;bk[k]=j;}});return best+o[1];});back.push(bk);}
+    let now=opts[0][0][1];for(let i=1;i<opts.length;i++)now+=Math.abs(ffxDaysBetween(opts[i-1][0][0],opts[i][0][0]))+opts[i][0][1];
+    let k=cost.indexOf(Math.min(...cost));const best=cost[k];if(!(best<now*0.5&&now-best>=20))return;
+    const pick=[];for(let i=opts.length-1;i>=0;i--){pick[i]=k;if(i)k=back[i-1][k];}
+    const rows=g.rows.filter((r,i)=>pick[i]===1).map(r=>({t:r.t,to:ffSwapDay(r.t.date)}));if(rows.length)groups.push({key:g.key,name:g.name,rows});
+  });
+  const hand=[];txns.forEach(t=>{
+    if(inBatch.has(t.id)||t.dateChecked||t.demo)return;const s=ffSwapDay(t.date),at=s&&ffIdTime(t.id);if(!at)return;
+    const day=toLocalISODate(new Date(at));if(Math.abs(ffxDaysBetween(day,t.date))>20&&Math.abs(ffxDaysBetween(day,s))<=3)hand.push({t,to:s});
+  });
+  if(hand.length)groups.push({key:"hand",name:"Entries added one by one",rows:hand});
+  _dsMemo={ref:txns,groups};_dsKey=key;return groups;
+}
+const ffDateSuspectCount=()=>ffDateSuspects().reduce((s,g)=>s+g.rows.length,0);
+function ffDateBanner(){const n=ffDateSuspectCount();return n?`<button class="card w100 fz11 mb10" style="display:block;text-align:left;cursor:pointer;font-family:inherit;color:var(--text);border:1px solid var(--warn);padding:12px" onclick="openTool('dates')">📅 <b>${n} date${n===1?"":"s"} may have day and month swapped.</b> Tap to check and fix.</button>`:"";}
+function ffDateToggle(id,on){const o=ffxState.dateOff=ffxState.dateOff||new Set();if(on)o.delete(id);else o.add(id);ffxRender();}
+function ffDatesHTML(){
+  const off=ffxState.dateOff=ffxState.dateOff||new Set(),gs=ffDateSuspects(),bad=new Set(gs.map(g=>g.key));
+  const others=ffImportBatches().filter(g=>!bad.has(g.key)).map(g=>({...g,n:g.rows.filter(r=>ffSwapDay(r.t.date)).length})).filter(g=>g.n).slice(-20).reverse();
+  return`<div class="fz11 muted mb12">Some statements write 1 October as 10/01, which can be read as 10 January. Nothing changes until you tap Fix, and you can undo it.</div>`+
+  (gs.length?gs.map((g,i)=>{const on=g.rows.filter(r=>!off.has(r.t.id)).length;return`<div class="card"><div class="fz12 fw7 mb4" style="word-break:break-word">📄 ${esc(g.name)}</div><div class="fz10 muted mb8">${g.rows.length} date${g.rows.length===1?" looks":"s look"} swapped. Untick any that are right.</div>
+    <div style="max-height:46vh;overflow:auto">${g.rows.slice(0,300).map(({t,to})=>`<label class="flex g8 bud-item" style="align-items:flex-start"><input type="checkbox" ${off.has(t.id)?"":"checked"} onchange="ffDateToggle('${escJs(t.id)}',this.checked)"><span style="flex:1;min-width:0"><span class="fz11 fw6 ellip" style="display:block">${esc(t.description||t.category||"Transfer")} · ${fmtTxn(t)}</span><span class="fz11"><span class="muted">${ffLong(t.date)}</span> → <b class="green">${ffLong(to)}</b></span></span></label>`).join("")}</div>${g.rows.length>300?`<div class="fz10 muted mt4">…and ${g.rows.length-300} more.</div>`:""}
+    <button class="btn btn-p w100 mt10" style="justify-content:center" ${on?"":"disabled"} onclick="ffDatesFix(${i})">Fix ${on} date${on===1?"":"s"}</button><button class="btn btn-g w100 mt8" style="justify-content:center" onclick="ffDatesKeep(${i})">All of these are right</button></div>`;}).join("")
+    :`<div class="empty-state"><div class="empty-ic">✅</div><div class="fz13 fw7">No swapped dates found</div></div>`)+
+  (others.length?`<div class="card"><div class="fz12 fw7 mb4">Another file looks wrong?</div><div class="fz10 muted mb8">Swap day and month for every date in that file that can be read both ways.</div>${others.map(g=>`<div class="ffx-row"><div style="min-width:0"><div class="fz11 fw6 ellip">${esc(g.name)}</div><div class="fz10 muted">Added ${ffLong(g.made)} · ${g.n} date${g.n===1?"":"s"}</div></div><button class="btn btn-g btn-sm" onclick="ffDatesFlip('${escJs(g.key)}')">Swap</button></div>`).join("")}</div>`:"");
+}
+function ffDatesApply(list){
+  if(!list.length)return;const old=list.map(t=>[t.id,t.date,!!t.dateChecked]);
+  list.forEach(t=>{t.date=ffSwapDay(t.date);t.dateChecked=true;});save();render();ffxRender();haptic("success");
+  showUndoToast("📅 "+list.length+" date"+(list.length===1?"":"s")+" corrected",()=>{old.forEach(([id,d,c])=>{const t=txns.find(x=>x.id===id);if(!t)return;t.date=d;if(!c)delete t.dateChecked;});save();ffxRender();});
+}
+function ffDatesFix(i){const g=ffDateSuspects()[i],off=ffxState.dateOff||new Set();if(!g)return;const list=g.rows.filter(r=>!off.has(r.t.id)).map(r=>r.t);g.rows.forEach(r=>{if(off.has(r.t.id))r.t.dateChecked=true;});ffDatesApply(list);}
+function ffDatesKeep(i){const g=ffDateSuspects()[i];if(!g)return;g.rows.forEach(r=>r.t.dateChecked=true);save();render();ffxRender();}
+function ffDatesFlip(key){const g=ffImportBatches().find(x=>x.key===key);if(!g)return;const list=g.rows.map(r=>r.t).filter(t=>ffSwapDay(t.date));if(!list.length)return;const e=list[0];if(!confirm(`Swap day and month on ${list.length} dates from “${g.name}”?\n\nExample: ${ffLong(e.date)} becomes ${ffLong(ffSwapDay(e.date))}`))return;ffDatesApply(list);}
